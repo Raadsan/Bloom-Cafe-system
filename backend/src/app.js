@@ -10,6 +10,7 @@ import accountingRoutes from './modules/accounting/accounting.routes.js';
 import customerRoutes from './modules/shared/customers/customer.routes.js';
 import vendorRoutes from './modules/shared/vendors/vendor.routes.js';
 import { serveMenuImage } from './utils/menuImageStorage.js';
+import { businessDateKey } from './utils/businessDay.js';
 
 const app = express();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,15 @@ app.use('/api/customers', customerRoutes)
 app.use('/api/vendors', vendorRoutes)
 app.use('/api', restaurantRoutes)
 app.use('/api/accounting', accountingRoutes)
+
+// Lightweight server-time endpoint — no auth, used by frontend to sync clock
+app.get('/api/server-time', (req, res) => {
+  const now = new Date();
+  res.json({
+    serverTime: now.toISOString(),
+    businessDate: businessDateKey(now),
+  });
+});
 
 app.get('/', (req, res) => {
     res.send('Restaurant API running');

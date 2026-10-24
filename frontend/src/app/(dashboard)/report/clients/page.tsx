@@ -52,6 +52,7 @@ import {
   chartTooltipStyle,
   chartAxisTick,
 } from "@/lib/dashboard-ui";
+import { formatDate } from "@/lib/tz";
 
 function formatLabel(value: string) {
   if (!value) return "—";
@@ -353,9 +354,7 @@ export default function ClientsReportPage() {
                           </TableCell>
                           <TableCell className={dashboardTableCellClass}>
                             <span className="text-[12px] text-zinc-500 dark:text-white/70">
-                              {client.lastOrder
-                                ? new Date(client.lastOrder).toLocaleDateString()
-                                : "—"}
+                              {client.lastOrder ? formatDate(client.lastOrder) : "—"}
                             </span>
                           </TableCell>
                           <TableCell className={cn(dashboardTableCellClass, "text-right")}>

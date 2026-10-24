@@ -42,6 +42,7 @@ import {
   dashboardTableCellClass,
   btnCreatePage,
 } from "@/lib/dashboard-ui";
+import { formatDate } from "@/lib/tz";
 
 export default function RolesPage() {
   const [roles, setRoles] = useState<Role[]>([]);
@@ -246,7 +247,7 @@ export default function RolesPage() {
                     </TableCell>
                     <TableCell className={dashboardTableCellClass}>
                         <span className="text-[11px] text-zinc-500 font-medium">
-                            {role.createdAt ? new Date(role.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : "—"}
+                            {formatDate(role.createdAt)}
                         </span>
                     </TableCell>
                     <TableCell className={cn(dashboardTableCellClass, "text-right")}>

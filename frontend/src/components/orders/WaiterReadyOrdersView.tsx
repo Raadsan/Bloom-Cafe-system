@@ -232,16 +232,20 @@ export default function WaiterReadyOrdersView({
 
                     <div className="mt-3 grid sm:grid-cols-2 gap-x-6 gap-y-1.5">
                       {order.orderitem?.map(item => (
-                        <div
-                          key={item.id}
-                          className="flex items-center gap-2 text-[13px] text-zinc-700"
-                        >
-                          <span className="font-bold text-primary min-w-[28px]">
-                            {item.quantity}x
-                          </span>
-                          <span className="truncate font-medium">
-                            {item.menuitem?.name || "Item"}
-                          </span>
+                        <div key={item.id} className="space-y-0.5">
+                          <div className="flex items-center gap-2 text-[13px] text-zinc-700">
+                            <span className="font-bold text-primary min-w-[28px]">
+                              {item.quantity}x
+                            </span>
+                            <span className="truncate font-medium">
+                              {item.menuitem?.name || "Item"}
+                            </span>
+                          </div>
+                          {item.note && (
+                            <p className="text-[11px] text-amber-700 dark:text-amber-400 font-medium italic pl-9">
+                              ↳ Note: {item.note}
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>

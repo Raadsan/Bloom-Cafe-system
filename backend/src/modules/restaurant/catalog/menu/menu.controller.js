@@ -1027,6 +1027,52 @@ export async function ensureIngredientsMenuItem() {
   }
 }
 
+export async function ensureDailyReportMenuItem() {
+  try {
+    const reportMenu = await prisma.menu.findFirst({
+      where: { OR: [{ title: 'Report' }, { url: '/report' }] }
+    });
+    if (!reportMenu) return;
+
+    let sub = await prisma.submenu.findFirst({
+      where: { menuId: reportMenu.id, url: '/report/daily' }
+    });
+    if (!sub) {
+      sub = await prisma.submenu.create({
+        data: {
+          menuId: reportMenu.id,
+          title: 'Daily Report',
+          url: '/report/daily',
+          order: 1,
+          isActive: true
+        }
+      });
+    }
+
+    const roleMenuAccesses = await prisma.roleMenuAccess.findMany({
+      where: { menuId: reportMenu.id }
+    });
+    for (const rma of roleMenuAccesses) {
+      await prisma.roleSubMenuAccess.upsert({
+        where: { roleMenuAccessId_subMenuId: { roleMenuAccessId: rma.id, subMenuId: sub.id } },
+        create: {
+          roleMenuAccessId: rma.id,
+          subMenuId: sub.id,
+          canView: true,
+          canAdd: true,
+          canEdit: true,
+          canDelete: true
+        },
+        update: { canView: true }
+      });
+    }
+    clearRoleMenusCache();
+    clearAuthCaches();
+  } catch (error) {
+    console.warn('ensureDailyReportMenuItem skipped:', error?.message);
+  }
+}
+
 export const getAllMenus = async (req, res) => {
   try {
     const requestedModule = req.query.moduleKey ? String(req.query.moduleKey).toUpperCase() : null;

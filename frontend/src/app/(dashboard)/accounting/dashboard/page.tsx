@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { accountingDashboardApi, type AccountingDashboardData } from '@/lib/api/accounting/accountingDashboardApi';
+import { formatDate, formatDateTime } from '@/lib/tz';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -127,7 +128,7 @@ export default function AccountingDashboardPage() {
   const expenseBreakdown = summary?.expenseBreakdown || [];
   const transactions = summary?.recentTransactions || [];
   const updatedAt = summary?.updatedAt
-    ? new Date(summary.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+    ? formatDateTime(summary.updatedAt)
     : 'Loading...';
   const liveStats = [
     { ...stats[0], value: summary ? `$${summary.totalRevenue.toLocaleString()}` : 'Loading...' },
@@ -247,7 +248,7 @@ export default function AccountingDashboardPage() {
                 const revenue = /revenue|customer|pos|sale/i.test(transaction.type);
                 return (
                   <tr key={`${transaction.id}-${transaction.date}`} className="transition hover:bg-muted/30">
-                    <td className="whitespace-nowrap px-5 py-3.5 text-muted-foreground">{new Date(transaction.date).toLocaleDateString()}</td>
+                    <td className="whitespace-nowrap px-5 py-3.5 text-muted-foreground">{formatDate(transaction.date)}</td>
                     <td className="px-4 py-3.5"><span className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold ${revenue ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' : 'bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400'}`}>{transaction.type}</span></td>
                     <td className="px-4 py-3.5 font-medium">{transaction.description}</td>
                     <td className="px-4 py-3.5 text-muted-foreground">{transaction.account}</td>

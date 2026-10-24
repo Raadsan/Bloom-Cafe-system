@@ -433,6 +433,7 @@ export default function WaiterCreateOrderPage() {
         tax: receiptTax,
         total: receiptTotal,
         createdAt: new Date().toISOString(),
+        notes: notes.trim() || undefined,
       });
       setIsCheckoutOpen(false);
       setIsReceiptOpen(true);

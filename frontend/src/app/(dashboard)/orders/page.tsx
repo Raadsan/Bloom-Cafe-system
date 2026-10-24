@@ -61,6 +61,7 @@ import {
 } from "@/lib/dashboard-ui";
 import { cn } from "@/lib/utils";
 import { businessDateKey, dateFromBusinessKey, formatLocalKey } from "@/lib/businessDay";
+import { formatDateTime, formatDate, formatTimeAgo } from "@/lib/tz";
 import { isKitchenPendingStatus } from "@/lib/kitchen-order-utils";
 import KitchenOrdersView from "@/components/orders/KitchenOrdersView";
 import OrdersHistoryPanel from "@/components/orders/OrdersHistoryPanel";
@@ -235,16 +236,8 @@ function CustomerAvatar({
   );
 }
 
-function formatTimeAgo(dateStr?: string) {
-  if (!dateStr) return "Just now";
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return new Date(dateStr).toLocaleDateString();
-}
+// formatTimeAgo is imported from @/lib/tz
+
 
 function getOrderTypeLabel(order: Order) {
   const type = order.orderType || (order.table ? "dine-in" : "takeaway");
@@ -767,6 +760,7 @@ export default function AllOrdersPage() {
         tax: order.taxAmount ?? orderTax,
         total: order.total,
         createdAt: new Date().toISOString(),
+        notes: (order as any).notes || formNotes.trim() || undefined,
       });
 
       showToast("Payment successful — receipt is ready", "success");
@@ -1214,7 +1208,7 @@ export default function AllOrdersPage() {
                   <p className="text-zinc-400 font-black tracking-widest text-[10px] uppercase mb-1">Created at</p>
                   <p className="font-bold text-zinc-800">
                     {selectedOrder.createdAt
-                      ? new Date(selectedOrder.createdAt).toLocaleString()
+                      ? formatDateTime(selectedOrder.createdAt)
                       : "—"}
                   </p>
                 </div>

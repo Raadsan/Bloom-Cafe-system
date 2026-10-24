@@ -57,6 +57,7 @@ import {
   chartAxisTick,
 } from "@/lib/dashboard-ui";
 import { businessDateKey, dateFromBusinessKey, formatLocalKey } from "@/lib/businessDay";
+import { formatDateTime } from "@/lib/tz";
 
 type DatePreset = "today" | "yesterday" | "week" | "last-month" | "custom";
 
@@ -448,9 +449,7 @@ export default function MySalesPage() {
                           </TableCell>
                           <TableCell className={dashboardTableCellClass}>
                             <span className="text-[12px] font-medium text-zinc-600 dark:text-white/90 whitespace-nowrap">
-                              {order.createdAt
-                                ? new Date(order.createdAt as unknown as string).toLocaleString()
-                                : "N/A"}
+                              {formatDateTime(order.createdAt)}
                             </span>
                           </TableCell>
                           <TableCell className={dashboardTableCellClass}>

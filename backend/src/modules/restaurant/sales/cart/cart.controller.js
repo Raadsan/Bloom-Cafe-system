@@ -7,6 +7,7 @@ import {
   getItemUnitPrice,
   loadMenuItemsForOrderSale,
 } from '../../../../utils/compositeMenuHelper.js'
+import { resolveBusinessDate } from '../../../../utils/businessDay.js'
 
 const cartInclude = {
   items: {
@@ -237,6 +238,7 @@ export const checkoutCart = async (req, res) => {
         source: 'table',
         orderType: orderType || 'dine-in',
         notes: notes?.trim() || null,
+        businessDate: await resolveBusinessDate(),
         orderitem: {
           create: priced.orderItemsData,
         },

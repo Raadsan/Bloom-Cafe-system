@@ -61,6 +61,7 @@ import {
   chartTooltipStyle,
   chartAxisTick,
 } from "@/lib/dashboard-ui";
+import { formatDate, nowInEAT } from "@/lib/tz";
 
 const EMPTY_WEEKLY = [
   { name: "Mon", revenue: 0, orders: 0 },
@@ -246,7 +247,7 @@ export default function FinanceReportPage() {
     const rows = filteredItems.map((item) => [
       `"${item.name.replace(/"/g, '""')}"`,
       item.orderId,
-      new Date(item.date).toLocaleDateString(),
+      formatDate(item.date),
       item.quantity,
       (item.costPrice ?? 0).toFixed(2),
       (item.sellingPrice ?? 0).toFixed(2),
@@ -284,7 +285,7 @@ export default function FinanceReportPage() {
       .map(
         (item) => `
         <tr>
-          <td><strong>${item.name}</strong><br><small style="color:#64748b;">x${item.quantity} · ${new Date(item.date).toLocaleDateString()}</small></td>
+          <td><strong>${item.name}</strong><br><small style="color:#64748b;">x${item.quantity} · ${formatDate(item.date)}</small></td>
           <td>#${item.orderId}</td>
           <td><span style="display:inline-block;padding:2px 6px;border-radius:4px;background:#f1f5f9;font-size:11px;font-weight:bold;">${formatPaymentMethod(item.paymentMethod, item.providerName)}</span></td>
           <td style="text-align:right;">${formatCurrency(item.costPrice ?? 0)}</td>
@@ -333,7 +334,7 @@ export default function FinanceReportPage() {
             </div>
             <div class="meta">
               <p><strong>Period:</strong> ${dateRange.startDate} to ${dateRange.endDate}</p>
-              <p><strong>Generated:</strong> ${new Date().toLocaleString()}</p>
+              <p><strong>Generated:</strong> ${nowInEAT()} (EAT)</p>
               <p><strong>Total Transactions:</strong> ${filteredItems.length}</p>
             </div>
           </div>
@@ -772,7 +773,7 @@ export default function FinanceReportPage() {
                                 {item.name}
                               </span>
                               <span className="text-[11px] text-zinc-500 dark:text-white/70">
-                                x{item.quantity} · {new Date(item.date).toLocaleDateString()}
+                                x{item.quantity} · {formatDate(item.date)}
                               </span>
                             </div>
                           </TableCell>

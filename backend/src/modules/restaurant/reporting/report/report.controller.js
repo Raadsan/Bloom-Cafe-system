@@ -1,6 +1,6 @@
 import prisma from '../../../../config/db.js'
 import { createResponseCache } from '../../../../utils/responseCache.js'
-import { addDays, businessDateKey, dateFromKey } from '../../../../utils/businessDay.js'
+import { addDays, businessDateKey, dateFromKey, businessWindow, formatDateKey } from '../../../../utils/businessDay.js'
 
 const reportCache = createResponseCache(90 * 1000)
 
@@ -472,62 +472,233 @@ export const getTablePerformanceReport = async (req, res) => {
 }
 
 // DAILY REPORT
+function formatPaymentMethodLabel(method, providerName) {
+  if (providerName) {
+    const p = String(providerName).trim()
+    if (p.toLowerCase() === 'evc' || p.toLowerCase() === 'evc_plus') return 'EVC Plus'
+    if (p.toLowerCase() === 'edahab') return 'eDahab'
+    if (p.toLowerCase() === 'premier' || p.toLowerCase() === 'premier_wallet') return 'Premier Wallet'
+    return p
+  }
+  if (!method) return 'Cash'
+  const m = String(method).toLowerCase()
+  if (m === 'waafi' || m === 'evc_plus') return 'EVC Plus'
+  if (m === 'edahab') return 'eDahab'
+  if (m === 'premier_wallet') return 'Premier Wallet'
+  if (m === 'card') return 'Credit / Debit Card'
+  if (m === 'cash') return 'Cash'
+  return m.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+}
+
+// DAILY REPORT (TODAY'S REPORT - Comprehensive Sales & Wixii la gatay)
 export const getDailyReport = async (req, res) => {
   try {
-    const day = currentBusinessDate()
+    const queryDate = req.query.date ? String(req.query.date).trim() : null
+    const day = queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate)
+      ? dateFromKey(queryDate)
+      : currentBusinessDate()
+    const targetDateKey = (queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate))
+      ? queryDate
+      : (formatDateKey(day) || businessDateKey(new Date()))
 
-    const [ordersCount, payments, topItems] = await Promise.all([
-      prisma.order.count({
-        where: {
-          businessDate: day
-        }
-      }),
-      prisma.payment.findMany({
-        where: {
-          status: 'paid',
-          order: {
-            businessDate: day
-          }
-        },
-        include: {
-          order: {
-            include: {
-              table: true,
-              customer: true
+    const completedSaleStatuses = ['paid', 'served', 'completed']
+
+    const orders = await prisma.order.findMany({
+      where: {
+        OR: [
+          { businessDate: day },
+          { createdAt: businessWindow(targetDateKey, targetDateKey) }
+        ]
+      },
+      include: {
+        table: true,
+        customer: true,
+        user: { select: { id: true, fullName: true, username: true } },
+        payment: true,
+        orderitem: {
+          include: {
+            menuitem: {
+              include: {
+                category: true
+              }
             }
           }
         }
-      }),
-      prisma.orderItem.groupBy({
-        by: ['menuItemId'],
-        _sum: {
-          quantity: true
-        },
-        where: {
-          order: {
-            businessDate: day
-          }
-        },
-        orderBy: {
-          _sum: {
-            quantity: 'desc'
-          }
-        },
-        take: 5
-      })
-    ])
+      },
+      orderBy: { createdAt: 'desc' }
+    })
 
-    const revenue = payments.reduce((sum, item) => sum + item.amount, 0)
+    const completedOrders = orders.filter(o => completedSaleStatuses.includes(o.status))
+    const cancelledOrders = orders.filter(o => o.status === 'cancelled')
+    const pendingOrders = orders.filter(o => ['pending', 'preparing', 'ready', 'held'].includes(o.status))
+
+    const totalOrders = orders.length
+    const totalCompleted = completedOrders.length
+    const totalCancelled = cancelledOrders.length
+    const totalPending = pendingOrders.length
+
+    const totalRevenue = completedOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0)
+    const totalSubTotal = completedOrders.reduce((sum, o) => sum + (Number(o.subTotal) || 0), 0)
+    const totalTax = completedOrders.reduce((sum, o) => sum + (Number(o.taxAmount) || 0), 0)
+    const totalDiscount = completedOrders.reduce((sum, o) => sum + (Number(o.discountAmount) || 0), 0)
+    const averageOrderValue = totalCompleted > 0 ? (totalRevenue / totalCompleted) : 0
+
+    // Wixii la gatay (All items sold today)
+    const itemsMap = new Map()
+    const categoryMap = new Map()
+    let totalItemsSold = 0
+
+    for (const order of completedOrders) {
+      for (const item of (order.orderitem || [])) {
+        const qty = Number(item.quantity) || 0
+        const price = Number(item.unitPrice) || 0
+        const itemRev = qty * price
+        totalItemsSold += qty
+
+        const mId = item.menuItemId
+        const mName = item.menuitem?.name || `Item #${mId}`
+        const catName = item.menuitem?.category?.name || 'Uncategorized'
+        const imgUrl = item.menuitem?.imageUrl || null
+
+        // By item
+        if (!itemsMap.has(mId)) {
+          itemsMap.set(mId, {
+            menuItemId: mId,
+            name: mName,
+            categoryName: catName,
+            unitPrice: price,
+            quantity: 0,
+            revenue: 0,
+            imageUrl: imgUrl
+          })
+        }
+        const existingItem = itemsMap.get(mId)
+        existingItem.quantity += qty
+        existingItem.revenue += itemRev
+
+        // By category
+        if (!categoryMap.has(catName)) {
+          categoryMap.set(catName, {
+            categoryName: catName,
+            itemsSold: 0,
+            revenue: 0
+          })
+        }
+        const existingCat = categoryMap.get(catName)
+        existingCat.itemsSold += qty
+        existingCat.revenue += itemRev
+      }
+    }
+
+    const itemsSold = Array.from(itemsMap.values()).sort((a, b) => b.quantity - a.quantity)
+    const categoryBreakdown = Array.from(categoryMap.values()).map(cat => ({
+      ...cat,
+      percentage: totalRevenue > 0 ? Number(((cat.revenue / totalRevenue) * 100).toFixed(1)) : 0
+    })).sort((a, b) => b.revenue - a.revenue)
+
+    // Payment methods breakdown
+    const paymentMap = new Map()
+    for (const order of completedOrders) {
+      const p = order.payment
+      const method = p?.method || 'cash'
+      const provider = p?.providerName || method
+      const key = `${method}_${provider}`
+      if (!paymentMap.has(key)) {
+        paymentMap.set(key, {
+          method,
+          providerName: p?.providerName || null,
+          label: formatPaymentMethodLabel(method, p?.providerName),
+          count: 0,
+          amount: 0
+        })
+      }
+      const existingP = paymentMap.get(key)
+      existingP.count += 1
+      existingP.amount += Number(order.total) || 0
+    }
+    const paymentMethods = Array.from(paymentMap.values()).sort((a, b) => b.amount - a.amount)
+
+    // Order types breakdown (dine-in, takeaway, delivery)
+    const orderTypesMap = new Map()
+    for (const order of completedOrders) {
+      const type = order.orderType || 'dine-in'
+      if (!orderTypesMap.has(type)) {
+        orderTypesMap.set(type, {
+          type,
+          label: type.charAt(0).toUpperCase() + type.slice(1).replace('-', ' '),
+          count: 0,
+          amount: 0
+        })
+      }
+      const existingT = orderTypesMap.get(type)
+      existingT.count += 1
+      existingT.amount += Number(order.total) || 0
+    }
+    const orderTypes = Array.from(orderTypesMap.values()).sort((a, b) => b.amount - a.amount)
+
+    // Hourly breakdown (06:00 to 23:00)
+    const hoursMap = new Map()
+    for (let h = 6; h <= 23; h++) {
+      const hh = String(h).padStart(2, '0') + ':00'
+      hoursMap.set(hh, { hour: hh, orders: 0, revenue: 0 })
+    }
+    for (const order of completedOrders) {
+      const createdAt = new Date(order.createdAt)
+      const eatHour = (createdAt.getUTCHours() + 3) % 24
+      const hh = String(eatHour).padStart(2, '0') + ':00'
+      if (hoursMap.has(hh)) {
+        const item = hoursMap.get(hh)
+        item.orders += 1
+        item.revenue += Number(order.total) || 0
+      }
+    }
+    const hourlyBreakdown = Array.from(hoursMap.values())
+
+    // Orders list
+    const ordersList = orders.map(o => ({
+      id: o.id,
+      orderNumber: o.orderNumber || `#${o.id}`,
+      createdAt: o.createdAt,
+      time: new Date(o.createdAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Mogadishu' }),
+      status: o.status,
+      orderType: o.orderType || 'dine-in',
+      customerName: o.customerName || o.customer?.fullName || 'Walk-in Customer',
+      customerPhone: o.customerPhone || o.customer?.phone || null,
+      tableNumber: o.table?.number || null,
+      serverName: o.user?.fullName || o.user?.username || null,
+      subTotal: o.subTotal,
+      taxAmount: o.taxAmount,
+      discountAmount: o.discountAmount,
+      total: o.total,
+      paymentMethod: o.payment?.method || null,
+      paymentProvider: o.payment?.providerName || null,
+      itemCount: (o.orderitem || []).reduce((acc, it) => acc + (Number(it.quantity) || 0), 0),
+      itemsSummary: (o.orderitem || []).map(it => `${it.quantity}x ${it.menuitem?.name || 'Item'}`).join(', ')
+    }))
 
     return res.status(200).json({
       success: true,
       data: {
         reportType: 'daily',
-        date: day,
-        totalOrders: ordersCount,
-        totalRevenue: revenue,
-        totalPaidPayments: payments.length,
-        topItems
+        date: targetDateKey,
+        summary: {
+          totalOrders,
+          completedOrders: totalCompleted,
+          cancelledOrders: totalCancelled,
+          pendingOrders: totalPending,
+          totalRevenue,
+          totalSubTotal,
+          totalTax,
+          totalDiscount,
+          averageOrderValue,
+          totalItemsSold
+        },
+        itemsSold,
+        categoryBreakdown,
+        paymentMethods,
+        orderTypes,
+        hourlyBreakdown,
+        orders: ordersList
       }
     })
   } catch (error) {

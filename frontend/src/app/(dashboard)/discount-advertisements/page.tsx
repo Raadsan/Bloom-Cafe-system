@@ -28,6 +28,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import { usePermissions } from "@/context/PermissionContext";
+import { formatDateTime } from "@/lib/tz";
 import {
   discountAdvertisementApi,
   DiscountAdvertisement,
@@ -68,10 +69,7 @@ function toLocalInputValue(value?: string | null) {
 }
 
 function formatDate(value?: string | null) {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "-";
-  return date.toLocaleString();
+  return formatDateTime(value);
 }
 
 export default function DiscountAdvertisementsPage() {

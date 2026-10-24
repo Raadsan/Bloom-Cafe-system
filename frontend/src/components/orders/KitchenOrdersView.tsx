@@ -247,14 +247,18 @@ function KitchenOrderCard({
           <span className="font-medium capitalize">{getOrderMeta(order)}</span>
         </p>
 
-        <div className="mt-3 space-y-1 flex-1 min-h-0">
+        <div className="mt-3 space-y-1.5 flex-1 min-h-0">
           {visibleItems.map(item => (
-            <div
-              key={item.id}
-              className="flex items-center gap-2 text-[12px] text-zinc-700"
-            >
-              <span className="font-bold text-primary min-w-[26px]">{item.quantity}x</span>
-              <span className="truncate font-medium">{item.menuitem?.name || "Item"}</span>
+            <div key={item.id} className="space-y-0.5">
+              <div className="flex items-center gap-2 text-[12px] text-zinc-700">
+                <span className="font-bold text-primary min-w-[26px]">{item.quantity}x</span>
+                <span className="truncate font-medium">{item.menuitem?.name || "Item"}</span>
+              </div>
+              {item.note && (
+                <p className="text-[10px] text-amber-700 dark:text-amber-400 font-medium italic pl-8">
+                  ↳ Note: {item.note}
+                </p>
+              )}
             </div>
           ))}
           {hiddenCount > 0 && (

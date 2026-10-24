@@ -47,6 +47,7 @@ import {
   dashboardTableHeadClass,
 } from "@/lib/dashboard-ui";
 import { usePermissions } from "@/context/PermissionContext";
+import { formatDate } from "@/lib/tz";
 
 export default function ClientsPage() {
   const { showToast } = useToast();
@@ -282,7 +283,7 @@ export default function ClientsPage() {
                             {c.totalOrders || 0} Orders
                           </span>
                           <p className="text-[10px] text-zinc-400 mt-1">
-                            {c.lastOrderDate ? `Last: ${new Date(c.lastOrderDate).toLocaleDateString()}` : "New Client"}
+                            {c.lastOrderDate ? `Last: ${formatDate(c.lastOrderDate)}` : "New Client"}
                           </p>
                         </div>
                       </TableCell>

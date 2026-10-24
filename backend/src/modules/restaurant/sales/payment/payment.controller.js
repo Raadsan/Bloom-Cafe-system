@@ -5,6 +5,7 @@ import { sendWaafiPayment, normalizeWaafiPhone } from '../../../../utils/waafiPa
 import { clearOrderListCache } from '../order/order.controller.js'
 import { upsertCustomerByPhone } from '../../../shared/customers/customer.service.js'
 import { processCompletedPOSOrderSafely } from '../../../accounting/services/posOrderAccounting.service.js'
+import { resolveBusinessDate } from '../../../../utils/businessDay.js'
 
 // GET AVAILABLE PAYMENT METHODS
 export const getPaymentMethods = async (req, res) => {
@@ -291,6 +292,7 @@ export const processCheckoutPayment = async (req, res) => {
         total: totalAmount,
         status: 'pending',
         source: 'mobile',
+        businessDate: await resolveBusinessDate(),
         orderitem: {
           create: orderItemsData
         }

@@ -11,6 +11,7 @@ import { purchaseApi, type Purchase, type PurchaseLineInput } from '@/lib/api/re
 import { menuItemApi, type MenuItem } from '@/lib/api/restaurant/menuItemApi';
 import api from '@/lib/api/axios';
 import { actionBtnView, btnCreatePage, dashboardStatusBadgeClass, pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
+import { formatDate } from '@/lib/tz';
 
 type Supplier = { id: number; name: string; is_active?: boolean };
 type FormLine = PurchaseLineInput & { key: number };
@@ -75,7 +76,7 @@ export default function PurchasesPage() {
   };
   const columns: DashboardTableColumn<Purchase>[] = [
     { key: 'purchaseNumber', header: 'Purchase #', cell: (row) => <span className="font-bold text-primary">{row.purchaseNumber}</span> },
-    { key: 'purchaseDate', header: 'Date', cell: (row) => new Date(row.purchaseDate).toLocaleDateString() },
+    { key: 'purchaseDate', header: 'Date', cell: (row) => formatDate(row.purchaseDate) },
     { key: 'supplier', header: 'Supplier', cell: (row) => <span className="font-medium">{row.supplier.name}</span> },
     { key: 'lines', header: 'Items', align: 'center', cell: (row) => row.lines.length },
     { key: 'totalAmount', header: 'Total', align: 'right', cell: (row) => amount(row.totalAmount) },
@@ -96,6 +97,6 @@ export default function PurchasesPage() {
       <DialogFooter><button type="button" onClick={() => setFormOpen(false)} className="h-10 rounded-lg border px-4">Cancel</button><button disabled={saving} className="h-10 rounded-lg bg-primary px-5 font-semibold text-white">{saving ? 'Receiving...' : 'Receive purchase'}</button></DialogFooter>
     </form></DialogContent></Dialog>
 
-    <Dialog open={!!viewing} onOpenChange={(open) => !open && setViewing(null)}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>{viewing?.purchaseNumber}</DialogTitle><DialogDescription>{viewing && `${viewing.supplier.name} · ${new Date(viewing.purchaseDate).toLocaleDateString()}`}</DialogDescription></DialogHeader>{viewing && <div className="space-y-4"><div className="overflow-x-auto rounded-xl border"><table className="w-full text-sm"><thead className="bg-muted/50"><tr><th className="p-3 text-left">Description</th><th className="p-3 text-right">Quantity</th><th className="p-3 text-right">Unit cost</th><th className="p-3 text-right">Total</th></tr></thead><tbody>{viewing.lines.map((line) => <tr key={line.id} className="border-t"><td className="p-3">{line.description}</td><td className="p-3 text-right">{line.quantity} {line.unit}</td><td className="p-3 text-right">{amount(line.unitCost)}</td><td className="p-3 text-right">{amount(line.lineTotal)}</td></tr>)}</tbody></table></div>{viewing.notes && <p className="text-sm text-muted-foreground">Notes: {viewing.notes}</p>}<p className="text-right text-lg font-bold">Grand total: {amount(viewing.totalAmount)}</p></div>}</DialogContent></Dialog>
+    <Dialog open={!!viewing} onOpenChange={(open) => !open && setViewing(null)}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>{viewing?.purchaseNumber}</DialogTitle><DialogDescription>{viewing && `${viewing.supplier.name} · ${formatDate(viewing.purchaseDate)}`}</DialogDescription></DialogHeader>{viewing && <div className="space-y-4"><div className="overflow-x-auto rounded-xl border"><table className="w-full text-sm"><thead className="bg-muted/50"><tr><th className="p-3 text-left">Description</th><th className="p-3 text-right">Quantity</th><th className="p-3 text-right">Unit cost</th><th className="p-3 text-right">Total</th></tr></thead><tbody>{viewing.lines.map((line) => <tr key={line.id} className="border-t"><td className="p-3">{line.description}</td><td className="p-3 text-right">{line.quantity} {line.unit}</td><td className="p-3 text-right">{amount(line.unitCost)}</td><td className="p-3 text-right">{amount(line.lineTotal)}</td></tr>)}</tbody></table></div>{viewing.notes && <p className="text-sm text-muted-foreground">Notes: {viewing.notes}</p>}<p className="text-right text-lg font-bold">Grand total: {amount(viewing.totalAmount)}</p></div>}</DialogContent></Dialog>
   </main>;
 }

@@ -25,6 +25,7 @@ import {
   dashboardTableBodyRowClass,
   dashboardTableCellClass,
 } from "@/lib/dashboard-ui";
+import { formatDate, formatTime } from "@/lib/tz";
 
 const ACTION_COLORS: Record<string, { bg: string; text: string }> = {
   LOGIN: { bg: "bg-emerald-50", text: "text-emerald-600" },
@@ -262,10 +263,10 @@ export default function TrackingPage() {
                       <TableCell className={cn(dashboardTableCellClass, "text-right")}>
                         <div className="flex flex-col items-end gap-0.5">
                           <span className="text-[11px] font-normal text-zinc-800">
-                            {new Date(log.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            {formatTime(log.createdAt)}
                           </span>
                           <span className="text-[9px] font-normal text-zinc-400 uppercase">
-                            {new Date(log.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                            {formatDate(log.createdAt)}
                           </span>
                         </div>
                       </TableCell>

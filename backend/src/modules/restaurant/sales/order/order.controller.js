@@ -1106,6 +1106,7 @@ export const createPosCheckout = async (req, res) => {
         taxAmount: true,
         status: true,
         tableId: true,
+        notes: true,
       },
     })
 
@@ -1123,6 +1124,7 @@ export const createPosCheckout = async (req, res) => {
         subTotal: order.subTotal,
         taxAmount: order.taxAmount,
         status: order.status,
+        notes: order.notes,
       },
     })
 

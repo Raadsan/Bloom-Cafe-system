@@ -24,6 +24,7 @@ import {
   dashboardTableHeadRowClass,
   dashboardTableHeadClass,
 } from "@/lib/dashboard-ui";
+import { formatDate } from "@/lib/tz";
 import {
   Table,
   TableBody,
@@ -147,7 +148,7 @@ export default function RevenuePage() {
     const rows = filteredItems.map((item) => [
       item.name,
       item.orderId,
-      new Date(item.date).toLocaleDateString(),
+      new Date(item.date).toLocaleDateString('en-GB', { timeZone: 'Africa/Mogadishu' }),
       item.quantity,
       item.costPrice,
       item.sellingPrice,
@@ -380,7 +381,7 @@ export default function RevenuePage() {
                             {item.name}
                           </span>
                           <span className="text-[10px] font-medium text-zinc-400 uppercase tracking-wider">
-                            Order {item.orderId} • {new Date(item.date).toLocaleDateString()}
+                            Order {item.orderId} • {formatDate(item.date)}
                           </span>
                         </div>
                       </TableCell>

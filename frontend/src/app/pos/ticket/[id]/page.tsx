@@ -61,6 +61,7 @@ export default function OrderTicketPage() {
           discountValue: Number(o.discountValue ?? 0),
           total,
           createdAt: o.createdAt,
+          notes: o.notes || undefined,
         });
         setSettings(sett);
       } catch (e: any) {

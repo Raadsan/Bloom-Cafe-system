@@ -29,6 +29,7 @@ import {
   dashboardTableHeadRowClass,
   dashboardTableHeadClass,
 } from "@/lib/dashboard-ui";
+import { formatDate } from "@/lib/tz";
 import {
   Table,
   TableBody,
@@ -265,7 +266,7 @@ export default function ExpensesPage() {
                       </TableCell>
                       <TableCell className="px-8 py-4">
                         <span className="text-[13px] text-zinc-600 font-medium">
-                          {new Date(e.date).toLocaleDateString()}
+                          {formatDate(e.date)}
                         </span>
                       </TableCell>
                       <TableCell className="px-8 py-4 text-right pr-12">

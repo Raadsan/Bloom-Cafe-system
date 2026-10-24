@@ -18,6 +18,7 @@ import { menuItemApi } from "@/lib/api/restaurant/menuItemApi";
 import { dispatchMenuChanged } from "@/lib/live-updates";
 import { useToast } from "@/components/ui/toast";
 import { usePermissions } from "@/context/PermissionContext";
+import { formatDate } from "@/lib/tz";
 import {
   dashboardPageClass,
   dashboardPageStyle,
@@ -529,9 +530,7 @@ export default function MenuCategoriesPage() {
                   <div className="space-y-1">
                     <p className={viewLabelClass}>Created</p>
                     <p className={viewValueClass}>
-                      {selected.createdAt
-                        ? new Date(selected.createdAt).toLocaleDateString()
-                        : "—"}
+                      {formatDate(selected.createdAt)}
                     </p>
                   </div>
                   <div className="space-y-1 col-span-2">

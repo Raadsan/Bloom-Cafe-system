@@ -17,6 +17,7 @@ import {
   NOTIFICATIONS_MARKED_ALL_READ,
 } from "@/lib/live-updates";
 import { useCallback, useEffect, useState } from "react";
+import { formatTime } from "@/lib/tz";
 
 export default function PosHeaderNotifications() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -129,10 +130,7 @@ export default function PosHeaderNotifications() {
                 <p className="text-[11px] text-zinc-500 mt-0.5 line-clamp-2">{n.message}</p>
                 {n.createdAt && (
                   <p className="text-[9px] text-zinc-400 mt-1">
-                    {new Date(n.createdAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                    {formatTime(n.createdAt)}
                   </p>
                 )}
               </button>

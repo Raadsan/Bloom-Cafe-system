@@ -23,6 +23,7 @@ import { PermissionProvider } from "@/context/PermissionContext";
 import { pageHeaderBarTitleClass } from "@/lib/dashboard-ui";
 import { cn } from "@/lib/utils";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { formatTime } from "@/lib/tz";
 import { DashboardSwitcher } from "@/components/dashboard/DashboardSwitcher";
 import {
   onDebouncedEvent,
@@ -30,6 +31,7 @@ import {
   NOTIFICATION_READ,
   NOTIFICATIONS_MARKED_ALL_READ,
 } from "@/lib/live-updates";
+import { syncServerTime } from "@/lib/businessDay";
 
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -78,6 +80,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     };
 
     fetchUser();
+    syncServerTime();
 
     const notifTimer = window.setTimeout(() => {
       fetchNotifications(true);
@@ -219,7 +222,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
                             <p className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">{n.message}</p>
                             {n.createdAt && (
                               <p className="text-[9px] text-muted-foreground/70 mt-1 uppercase">
-                                {new Date(n.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                {formatTime(n.createdAt)}
                               </p>
                             )}
                           </button>

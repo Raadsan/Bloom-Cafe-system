@@ -221,6 +221,11 @@ export default function KitchenOrderDetailDialog({
                         {categoryName && (
                           <p className="text-xs text-zinc-400 mt-0.5">{categoryName}</p>
                         )}
+                        {line.note && (
+                          <p className="text-xs text-amber-700 dark:text-amber-400 font-medium italic mt-1 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded border border-amber-200 dark:border-amber-900/50 inline-block">
+                            Note: {line.note}
+                          </p>
+                        )}
                         {itemDescription && (
                           <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
                             {itemDescription}

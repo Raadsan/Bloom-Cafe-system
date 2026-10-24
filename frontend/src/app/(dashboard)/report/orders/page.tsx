@@ -63,6 +63,7 @@ import {
   dashboardTableIdClass,
 } from "@/lib/dashboard-ui";
 import { businessDateKey, dateFromBusinessKey, formatLocalKey } from "@/lib/businessDay";
+import { nowInEAT } from "@/lib/tz";
 
 const EMPTY_WEEKLY = [
   { name: "Mon", orders: 0, revenue: 0 },
@@ -444,7 +445,7 @@ export default function OrdersReportPage() {
             </div>
             <div class="meta">
               <div><strong>Period:</strong> ${dateRange.startDate && dateRange.endDate ? `${dateRange.startDate} to ${dateRange.endDate}` : "All Time"}</div>
-              <div><strong>Generated:</strong> ${new Date().toLocaleString()}</div>
+              <div><strong>Generated:</strong> ${nowInEAT()} (EAT)</div>
             </div>
           </div>
 

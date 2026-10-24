@@ -51,6 +51,7 @@ import {
   dashboardLabelClass,
   dashboardTableIdClass,
 } from "@/lib/dashboard-ui";
+import { formatDate } from "@/lib/tz";
 
 // Module-level in-memory cache to persist between React page transitions
 let _usersCache: User[] | null = null;
@@ -727,7 +728,7 @@ export default function UsersPage() {
                   <div>
                     <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider">Created At</p>
                     <p className="text-sm font-medium text-zinc-700">
-                      {selectedUser?.createdAt ? new Date(selectedUser.createdAt).toLocaleDateString() : "N/A"}
+                      {selectedUser?.createdAt ? formatDate(selectedUser.createdAt) : "N/A"}
                     </p>
                   </div>
                 </div>
@@ -739,7 +740,7 @@ export default function UsersPage() {
                   <div>
                     <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider">Last Update</p>
                     <p className="text-sm font-medium text-zinc-700">
-                      {selectedUser?.updatedAt ? new Date(selectedUser.updatedAt).toLocaleDateString() : "Just Now"}
+                      {selectedUser?.updatedAt ? formatDate(selectedUser.updatedAt) : "Just Now"}
                     </p>
                   </div>
                 </div>

@@ -3,6 +3,7 @@
 import QRCode from "react-qr-code";
 import { cn } from "@/lib/utils";
 import { ReceiptSettings } from "@/lib/api/restaurant/receiptSettingsApi";
+import { formatDate, formatTime } from "@/lib/tz";
 
 export interface ReceiptLineItem {
   menuItemId: number;
@@ -28,6 +29,7 @@ export interface ReceiptSnapshot {
   discountValue?: number;
   createdAt: string;
   servedBy?: string;
+  notes?: string;
 }
 
 // Parse phone JSON array → array of { provider, number }
@@ -121,16 +123,8 @@ export function ReceiptBody({
       : "http://localhost:2000");
   const ticketUrl = `${frontendBase}/pos/ticket/${data.orderId}`;
 
-  const dateStr = new Date(data.createdAt).toLocaleDateString("en-US", {
-    month: "2-digit",
-    day: "2-digit",
-    year: "numeric",
-  });
-  const timeStr = new Date(data.createdAt).toLocaleTimeString("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
+  const dateStr = formatDate(data.createdAt);
+  const timeStr = formatTime(data.createdAt);
 
   return (
     <div className={cn("font-mono text-[11px] text-zinc-900 bg-white px-5 py-4", className)}>
@@ -188,6 +182,12 @@ export function ReceiptBody({
             ) : null}
           </div>
         ))}
+        {data.notes && (
+          <div className="pt-2 mt-1 border-t border-dashed border-zinc-300 flex items-start gap-1.5 text-[10px]">
+            <span className="font-bold text-zinc-900 shrink-0">Note:</span>
+            <span className="italic font-semibold text-zinc-900 break-words flex-1">{data.notes}</span>
+          </div>
+        )}
       </div>
 
       {/* ── Totals ── */}

@@ -1233,6 +1233,7 @@ export default function PosTerminalPage() {
       discountValue: Number(discount) || 0,
       total,
       createdAt: new Date().toISOString(),
+      notes: orderNote.trim() || buildOrderNotes() || undefined,
     };
 
     try {
@@ -1256,6 +1257,7 @@ export default function PosTerminalPage() {
       setReceiptData({
         ...receiptSnapshot,
         orderId: result.id,
+        notes: (result as any).notes || receiptSnapshot.notes,
         subtotal: result.subTotal ?? receiptSnapshot.subtotal,
         tax: result.taxAmount ?? receiptSnapshot.tax,
         total: result.total ?? receiptSnapshot.total,

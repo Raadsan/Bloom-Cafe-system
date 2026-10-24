@@ -26,8 +26,8 @@ import { receiptSettingsApi, ReceiptSettings } from "@/lib/api/restaurant/receip
 import { ReceiptBody, ReceiptSnapshot } from "@/components/receipt/ReceiptBody";
 import { PermissionProvider } from "@/context/PermissionContext";
 import PosHeaderNotifications from "@/components/pos/PosHeaderNotifications";
-import CloseBusinessDayButton from "@/components/pos/CloseBusinessDayButton";
-import { businessDateKey } from "@/lib/businessDay";
+import { businessDateKey, syncServerTime, getServerNow } from "@/lib/businessDay";
+import { formatTime } from "@/lib/tz";
 import { PosSearchProvider } from "@/context/PosSearchContext";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -74,6 +74,7 @@ function orderToReceiptSnapshot(o: Order): ReceiptSnapshot {
     discountValue: Number(o.discountValue ?? 0),
     total: Number(o.total),
     createdAt: o.createdAt || new Date().toISOString(),
+    notes: o.notes || undefined,
   };
 }
 
@@ -113,8 +114,9 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    syncServerTime();
     const tick = () => {
-      setClock(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+      setClock(formatTime(getServerNow()));
     };
     tick();
     const id = setInterval(tick, 30_000);
@@ -281,8 +283,6 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
 
           {/* Right spacer */}
           <div className="flex-1 min-w-0" />
-
-          <CloseBusinessDayButton />
 
           <PosHeaderNotifications />
 
@@ -558,7 +558,7 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
                             ${Number(order.total).toFixed(2)}
                           </p>
                           <p className={cn("text-[10px]", selectedOrder?.id === order.id ? "text-white/70" : "text-zinc-400")}>
-                            {order.createdAt ? new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ""}
+                            {formatTime(order.createdAt)}
                           </p>
                         </div>
                       </button>

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Order, OrderStatus } from "@/lib/api/restaurant/orderApi";
 import { btnCreatePage } from "@/lib/dashboard-ui";
 import { cn } from "@/lib/utils";
+import { formatTimeAgo } from "@/lib/tz";
 
 const STATUS_CONFIG: Record<
   OrderStatus,
@@ -40,16 +41,8 @@ function CustomerAvatar({ name, className }: { name?: string; className?: string
   );
 }
 
-function formatTimeAgo(dateStr?: string) {
-  if (!dateStr) return "Just now";
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return new Date(dateStr).toLocaleDateString();
-}
+// formatTimeAgo is imported from @/lib/tz
+
 
 function getOrderTypeLabel(order: Order) {
   const type = order.orderType || "takeaway";

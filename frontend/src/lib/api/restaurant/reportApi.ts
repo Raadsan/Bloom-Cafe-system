@@ -26,6 +26,90 @@ export interface DashboardInitPayload {
   recentOrders: unknown[];
 }
 
+export interface DailyReportSummary {
+  totalOrders: number;
+  completedOrders: number;
+  cancelledOrders: number;
+  pendingOrders: number;
+  totalRevenue: number;
+  totalSubTotal: number;
+  totalTax: number;
+  totalDiscount: number;
+  averageOrderValue: number;
+  totalItemsSold: number;
+}
+
+export interface DailyReportItemSold {
+  menuItemId: number;
+  name: string;
+  categoryName: string;
+  unitPrice: number;
+  quantity: number;
+  revenue: number;
+  imageUrl: string | null;
+}
+
+export interface DailyReportCategory {
+  categoryName: string;
+  itemsSold: number;
+  revenue: number;
+  percentage: number;
+}
+
+export interface DailyReportPaymentMethod {
+  method: string;
+  providerName: string | null;
+  label: string;
+  count: number;
+  amount: number;
+}
+
+export interface DailyReportOrderType {
+  type: string;
+  label: string;
+  count: number;
+  amount: number;
+}
+
+export interface DailyReportHourly {
+  hour: string;
+  orders: number;
+  revenue: number;
+}
+
+export interface DailyReportOrder {
+  id: number;
+  orderNumber: string;
+  createdAt: string;
+  time: string;
+  status: string;
+  orderType: string;
+  customerName: string;
+  customerPhone: string | null;
+  tableNumber: number | null;
+  serverName: string | null;
+  subTotal: number;
+  taxAmount: number;
+  discountAmount: number;
+  total: number;
+  paymentMethod: string | null;
+  paymentProvider: string | null;
+  itemCount: number;
+  itemsSummary: string;
+}
+
+export interface DailyReportData {
+  reportType: string;
+  date: string;
+  summary: DailyReportSummary;
+  itemsSold: DailyReportItemSold[];
+  categoryBreakdown: DailyReportCategory[];
+  paymentMethods: DailyReportPaymentMethod[];
+  orderTypes: DailyReportOrderType[];
+  hourlyBreakdown: DailyReportHourly[];
+  orders: DailyReportOrder[];
+}
+
 let summaryMem: { data: unknown; at: number; queryKey: string } | null = null;
 let summaryInflight: Promise<unknown> | null = null;
 let weeklyMem: { data: unknown; at: number } | null = null;
@@ -236,10 +320,10 @@ export const reportApi = {
     return res.data;
   },
 
-  getDailyReport: async (params?: { date?: string }): Promise<any> => {
-    const query = new URLSearchParams();
-    if (params?.date) query.set('date', params.date);
-    const res = await api.get(`/reports/daily?${query.toString()}`);
+  getDailyReport: async (params?: string | { date?: string }): Promise<{ success: boolean; data: DailyReportData }> => {
+    const dateVal = typeof params === 'string' ? params : params?.date;
+    const query = dateVal ? `?date=${encodeURIComponent(dateVal)}` : '';
+    const res = await api.get(`/reports/daily${query}`);
     return res.data;
   },
 
@@ -282,22 +366,6 @@ export const reportApi = {
     const tz = params?.tzOffset ?? (typeof window !== 'undefined' ? new Date().getTimezoneOffset().toString() : '-180');
     query.set('tzOffset', tz);
     const res = await api.get(`/reports/clients?${query.toString()}`);
-    return res.data;
-  },
-
-  getBusinessDay: async (): Promise<any> => {
-    const res = await api.get('/reports/business-day');
-    return res.data;
-  },
-
-  closeBusinessDay: async (): Promise<any> => {
-    const res = await api.post('/reports/business-day/close');
-    return res.data;
-  },
-
-  /** Manually trigger the nightly 6 PM order close (admin/manager only) */
-  triggerNightlyClose: async (): Promise<any> => {
-    const res = await api.post('/reports/nightly-close');
     return res.data;
   },
 };

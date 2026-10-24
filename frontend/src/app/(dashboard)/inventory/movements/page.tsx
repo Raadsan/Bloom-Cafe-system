@@ -33,6 +33,7 @@ import { stockMovementApi, StockMovement, MovementType } from "@/lib/api/restaur
 import { ingredientApi, Ingredient } from "@/lib/api/restaurant/ingredientApi";
 import { useToast } from "@/components/ui/toast";
 import { usePermissions } from "@/context/PermissionContext";
+import { formatDate } from "@/lib/tz";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import {
@@ -286,7 +287,7 @@ export default function StockMovementsPage() {
                       <TableCell className="px-6 py-5">
                         <div className="flex flex-col gap-0.5">
                           <p className="text-[12px] font-semibold text-[#1E293B]">
-                            {move.createdAt ? new Date(move.createdAt).toLocaleDateString() : "-"}
+                            {formatDate(move.createdAt)}
                           </p>
                           <p className="text-[10px] font-medium text-muted-foreground italic truncate max-w-[150px]">
                             {move.note ? `"${move.note}"` : "Routine entry"}

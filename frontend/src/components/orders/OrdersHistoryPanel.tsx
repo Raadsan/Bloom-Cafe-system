@@ -56,7 +56,7 @@ function getLocationLabel(order: Order) {
  * using the browser's LOCAL timezone (so "12:47 AM" is always local time).
  */
 function parseOrderDate(order: Order): { date: string; time: string; dayKey: string } {
-  const raw = order.updatedAt || order.createdAt;
+  const raw = order.createdAt || order.updatedAt;
   if (!raw) return { date: "—", time: "", dayKey: "" };
   try {
     const dt = new Date(raw);
@@ -128,8 +128,8 @@ export default function OrdersHistoryPanel({
         getOrderTitle(o).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     }).sort((a, b) => {
-      const aTime = new Date(a.updatedAt || a.createdAt || 0).getTime();
-      const bTime = new Date(b.updatedAt || b.createdAt || 0).getTime();
+      const aTime = new Date(a.createdAt || a.updatedAt || 0).getTime();
+      const bTime = new Date(b.createdAt || b.updatedAt || 0).getTime();
       return bTime - aTime;
     });
   }, [orders, search, statusFilter, typeFilter]);

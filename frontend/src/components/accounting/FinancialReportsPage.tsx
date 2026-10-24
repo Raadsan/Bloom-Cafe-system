@@ -12,6 +12,7 @@ import { accountingJournalApi } from '@/lib/api/accounting/ledger/journalApi';
 import { useToast } from '@/components/ui/toast';
 import { pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
+import { nowInEAT } from '@/lib/tz';
 
 export type FinancialReportKind = 'general-ledger' | 'trial-balance' | 'profit-and-loss' | 'balance-sheet' | 'cash-flow' | 'journal-report';
 type Row = { id?: number; [key: string]: unknown };
@@ -98,7 +99,7 @@ export default function FinancialReportsPage({ kind }: { kind: FinancialReportKi
       <div className="flex items-end gap-2"><button onClick={() => void load()} disabled={!companyId || loading} className="flex h-10 items-center gap-2 rounded-xl border px-4 text-xs font-semibold disabled:opacity-50"><RefreshCw className={`size-4 ${loading ? 'animate-spin' : ''}`} /> Run</button><button title="Export CSV" onClick={exportCsv} disabled={!exportRows.length} className="flex size-10 items-center justify-center rounded-xl border disabled:opacity-40"><Download className="size-4" /></button><button title="Print" onClick={() => window.print()} disabled={!data} className="flex size-10 items-center justify-center rounded-xl border disabled:opacity-40"><Printer className="size-4" /></button></div>
     </div></section>
     <section className="overflow-hidden rounded-2xl border bg-card shadow-sm print:border-0 print:shadow-none">
-      <div className="border-b p-4"><div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-bold">{companies.find((row) => row.id === Number(companyId))?.name ? String(companies.find((row) => row.id === Number(companyId))?.name) : 'Select a company'}</h2><p className="text-xs text-muted-foreground">{periodId ? String(companyPeriods.find((row) => row.id === Number(periodId))?.name || '') : `${startDate} to ${endDate}`}</p></div><p className="text-xs text-muted-foreground">Generated {new Date().toLocaleString()}</p></div></div>
+      <div className="border-b p-4"><div className="flex flex-wrap justify-between gap-3"><div><h2 className="font-bold">{companies.find((row) => row.id === Number(companyId))?.name ? String(companies.find((row) => row.id === Number(companyId))?.name) : 'Select a company'}</h2><p className="text-xs text-muted-foreground">{periodId ? String(companyPeriods.find((row) => row.id === Number(periodId))?.name || '') : `${startDate} to ${endDate}`}</p></div><p className="text-xs text-muted-foreground">Generated {nowInEAT()}</p></div></div>
       {!companyId ? <Empty text="Select a company to generate this report." /> : loading ? <Empty text="Preparing report…" /> : !data ? <Empty text="No report data available." /> : <ReportBody kind={kind} data={data} />}
     </section>
   </main>;

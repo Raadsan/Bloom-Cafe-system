@@ -20,6 +20,7 @@ import {
   ensureSuppliersMenuItem,
   ensurePurchasesMenuItem,
   ensureIngredientsMenuItem,
+  ensureDailyReportMenuItem,
   warmAllMenusCache,
 } from './src/modules/restaurant/catalog/menu/menu.controller.js'
 import { initFirebase } from './src/utils/fcmService.js'
@@ -30,7 +31,7 @@ import { warmCategoryCaches } from './src/modules/restaurant/catalog/category/ca
 import { isDbAuthError, isDbUnreachableError } from './src/utils/dbErrors.js'
 import { ensureCustomerInvoiceDefaults } from './src/modules/accounting/receivables/customerInvoices/customerInvoice.controller.js'
 import { ensureWalletChartOfAccounts } from './src/modules/accounting/services/walletAccounts.service.js'
-import { backfillBusinessDates } from './src/utils/businessDay.js'
+import { backfillBusinessDates, ensureBusinessDayStorage } from './src/utils/businessDay.js'
 
 
 const skipStartupWarmup =
@@ -66,6 +67,7 @@ async function runStartupWarmup() {
   await ensureSuppliersMenuItem()
   await ensurePurchasesMenuItem()
   await ensureIngredientsMenuItem()
+  await ensureDailyReportMenuItem()
   await ensureCustomerInvoiceDefaults()
   await ensureWalletChartOfAccounts()
   await warmAllMenusCache()
@@ -90,6 +92,12 @@ server.listen(PORT, () => {
   setImmediate(async () => {
     const dbOk = await verifyDatabase()
     if (!dbOk) return
+
+    try {
+      await ensureBusinessDayStorage()
+    } catch (err) {
+      console.warn('Business day storage ensure warning:', err?.message)
+    }
 
     if (skipStartupWarmup) {
       console.log('✅ Database run successfully')

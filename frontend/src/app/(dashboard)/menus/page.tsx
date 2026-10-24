@@ -66,6 +66,7 @@ import {
   dashboardStatusBadgeClass,
   getTableStatusBadgeClass,
 } from "@/lib/dashboard-ui";
+import { formatDateTime } from "@/lib/tz";
 
 const viewLabelClass = "text-xs text-zinc-400 dark:text-zinc-500";
 const viewValueClass = "text-[15px] font-medium text-zinc-700 dark:text-zinc-200";
@@ -1308,7 +1309,7 @@ export default function MenuPage() {
                 <p className={viewLabelClass}>Created</p>
                 <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
                   {selectedItem?.createdAt
-                    ? new Date(selectedItem.createdAt).toLocaleString()
+                    ? formatDateTime(selectedItem.createdAt)
                     : "—"}
                 </p>
               </div>
@@ -1316,7 +1317,7 @@ export default function MenuPage() {
                 <p className={viewLabelClass}>Last updated</p>
                 <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
                   {selectedItem?.updatedAt
-                    ? new Date(selectedItem.updatedAt).toLocaleString()
+                    ? formatDateTime(selectedItem.updatedAt)
                     : "—"}
                 </p>
               </div>

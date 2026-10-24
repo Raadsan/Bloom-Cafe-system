@@ -13,6 +13,7 @@ import {
   pageHeaderTitleClass,
   pageHeaderWrapperClass,
 } from "@/lib/dashboard-ui";
+import { formatDate } from "@/lib/tz";
 
 const selectClass =
   "w-full h-10 px-3 rounded-lg border border-zinc-200 bg-white text-sm text-zinc-800 outline-none focus:border-primary/40 focus:ring-2 focus:ring-primary/10";
@@ -151,12 +152,7 @@ export default function ProfilePage() {
   };
 
   const formatDob = (value: string) => {
-    if (!value) return "—";
-    try {
-      return new Date(value).toLocaleDateString();
-    } catch {
-      return value;
-    }
+    return formatDate(value);
   };
 
   if (loading) {
@@ -219,9 +215,7 @@ export default function ProfilePage() {
             { label: "User ID", value: display.id ? `#${display.id}` : "—" },
             {
               label: "Member Since",
-              value: display.createdAt
-                ? new Date(display.createdAt).toLocaleDateString()
-                : "—",
+              value: formatDate(display.createdAt),
             },
           ]}
           detailFields={[

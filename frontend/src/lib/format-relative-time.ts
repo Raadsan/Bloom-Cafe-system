@@ -19,7 +19,8 @@ export function formatRelativeTime(dateStr?: string): string {
   const week = Math.floor(day / 7);
   if (week < 5) return `${week} week${week === 1 ? "" : "s"} ago`;
 
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString("en-GB", {
+    timeZone: "Africa/Mogadishu",
     month: "short",
     day: "numeric",
     year: date.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
@@ -47,5 +48,5 @@ export function formatRelativeTimeShort(dateStr?: string): string {
   const week = Math.floor(day / 7);
   if (week < 5) return `${week}w`;
 
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return date.toLocaleDateString("en-GB", { timeZone: "Africa/Mogadishu", month: "short", day: "numeric" });
 }

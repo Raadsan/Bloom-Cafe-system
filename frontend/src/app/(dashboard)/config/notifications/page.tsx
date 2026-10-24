@@ -5,6 +5,7 @@ import { Inbox, Settings, UtensilsCrossed } from "lucide-react";
 import { notificationApi, Notification } from "@/lib/api/restaurant/notificationApi";
 import { onDebouncedEvent, REFRESH_NOTIFICATIONS } from "@/lib/live-updates";
 import { formatRelativeTime } from "@/lib/format-relative-time";
+import { formatDateTime } from "@/lib/tz";
 import NotificationListItem, {
   getNotificationActionText,
 } from "@/components/notifications/NotificationListItem";
@@ -168,10 +169,7 @@ export default function NotificationsPage() {
                       {selected.createdAt && (
                         <>
                           <span className="text-zinc-300 mx-1">·</span>
-                          {new Date(selected.createdAt).toLocaleString(undefined, {
-                            dateStyle: "medium",
-                            timeStyle: "short",
-                          })}
+                          {formatDateTime(selected.createdAt)}
                         </>
                       )}
                     </p>

@@ -30,6 +30,7 @@ import { resolveOrderChannel } from "@/lib/order-type-utils";
 import { onDebouncedEvent, ORDERS_CHANGED, MENU_CHANGED, POS_SOFT_REFRESH } from "@/lib/live-updates";
 import KitchenOrderDetailDialog from "@/components/orders/KitchenOrderDetailDialog";
 import PosOrderEditDialog from "@/components/orders/PosOrderEditDialog";
+import { formatTimeAgo } from "@/lib/tz";
 import {
   dashboardPageClass,
   dashboardPageStyle,
@@ -101,17 +102,6 @@ function getExternalSourceLabel(order: Order) {
   if (source === "table" || source === "qr") return "Table QR";
   if (order.tableId) return "Table QR";
   return getOrderSourceLabel(order);
-}
-
-function formatTimeAgo(dateStr?: string) {
-  if (!dateStr) return "—";
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return "Just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return new Date(dateStr).toLocaleDateString();
 }
 
 function getOrderTypeLabel(order: Order) {
