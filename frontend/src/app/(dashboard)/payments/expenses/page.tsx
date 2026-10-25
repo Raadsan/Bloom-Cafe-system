@@ -29,7 +29,7 @@ import {
   dashboardTableHeadRowClass,
   dashboardTableHeadClass,
 } from "@/lib/dashboard-ui";
-import { formatDate } from "@/lib/tz";
+import { formatDate, mogadishuDateKey } from "@/lib/tz";
 import {
   Table,
   TableBody,
@@ -67,7 +67,7 @@ export default function ExpensesPage() {
     amount: 0,
     category: "General",
     receiver: "",
-    date: new Date().toISOString().split('T')[0],
+    date: mogadishuDateKey(),
     description: "",
     paymentMethod: "Cash"
   });
@@ -101,7 +101,7 @@ export default function ExpensesPage() {
         amount: 0,
         category: "General",
         receiver: "",
-        date: new Date().toISOString().split('T')[0],
+        date: mogadishuDateKey(),
         description: "",
         paymentMethod: "Cash"
       });
@@ -204,7 +204,7 @@ export default function ExpensesPage() {
                     amount: 0,
                     category: "General",
                     receiver: "",
-                    date: new Date().toISOString().split('T')[0],
+                    date: mogadishuDateKey(),
                     description: "",
                     paymentMethod: "Cash"
                 });
@@ -286,7 +286,7 @@ export default function ExpensesPage() {
                                 amount: e.amount,
                                 category: e.category,
                                 receiver: e.receiver || "",
-                                date: new Date(e.date).toISOString().split('T')[0],
+                                date: mogadishuDateKey(e.date),
                                 description: e.description || "",
                                 paymentMethod: e.paymentMethod || "Cash"
                               });

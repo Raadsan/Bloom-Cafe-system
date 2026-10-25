@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
 import AccountingConfirmDialog from './AccountingConfirmDialog';
 import { actionBtnDelete, actionBtnEdit, actionBtnView, btnCreatePage, dashboardSelectClass, dashboardStatusBadgeClass, pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
+import { formatBusinessDate, mogadishuDateKey } from '@/lib/tz';
 
 type Row = { id: number; [key: string]: unknown };
 type Allocation = { invoice_id: number; allocated_amount: number };
@@ -20,9 +21,9 @@ type Form = {
   currency_id: string; exchange_rate: string; amount: string; reference: string; memo: string;
   allocations: Allocation[];
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => mogadishuDateKey();
 const emptyForm = (): Form => ({ customer_id: '', journal_id: '', cash_bank_account_id: '', payment_method_id: '', receipt_date: today(), currency_id: '', exchange_rate: '1', amount: '', reference: '', memo: '', allocations: [] });
-const dateValue = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : '';
+const dateValue = (value: unknown) => value ? mogadishuDateKey(String(value)) : '';
 const money = (value: unknown, code = '') => `${code ? `${code} ` : ''}${Number(value || 0).toFixed(2)}`;
 const message = (error: unknown) => axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : 'Something went wrong';
 
@@ -185,7 +186,7 @@ export default function CustomerReceiptsPage() {
   }
   const columns: DashboardTableColumn<CustomerReceipt>[] = [
     { key: 'number', header: 'Receipt', cell: (row) => <span className="font-bold text-primary">{row.receipt_number || `#${row.id}`}</span> },
-    { key: 'date', header: 'Date', cell: (row) => dateValue(row.receipt_date) },
+    { key: 'date', header: 'Date', cell: (row) => formatBusinessDate(row.receipt_date) },
     { key: 'customer', header: 'Customer', cell: (row) => row.customers?.name || '—' },
     { key: 'method', header: 'Method', cell: (row) => row.payment_methods?.name || '—' },
     { key: 'journal', header: 'Journal', cell: (row) => row.journals?.name || '—' },

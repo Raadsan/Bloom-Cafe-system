@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { format } from "date-fns";
+import { formatDateTime } from "@/lib/tz";
 import {
   CheckCircle2,
   History,
@@ -40,11 +40,7 @@ function getPickupLabel(order: Order) {
 function formatServedAt(order: Order) {
   const d = order.updatedAt || order.createdAt;
   if (!d) return "—";
-  try {
-    return format(new Date(d), "MMM d, yyyy · h:mm a");
-  } catch {
-    return "—";
-  }
+  return formatDateTime(d);
 }
 
 export default function WaiterPickupHistoryView() {

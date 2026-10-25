@@ -16,12 +16,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
 import AccountingConfirmDialog from './AccountingConfirmDialog';
 import { actionBtnDelete, actionBtnEdit, actionBtnView, btnCreatePage, dashboardSelectClass, dashboardStatusBadgeClass, pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
+import { formatBusinessDate, mogadishuDateKey } from '@/lib/tz';
 
 type Row = { id: number; [key: string]: unknown };
 type Form = { type: 'receipt' | 'payment'; company_id: string; payment_method_id: string; bank_account_id: string; counter_account_id: string; entry_date: string; amount: string; reference: string; narration: string };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => mogadishuDateKey();
 const empty = (): Form => ({ type: 'receipt', company_id: '', payment_method_id: '', bank_account_id: '', counter_account_id: '', entry_date: today(), amount: '', reference: '', narration: '' });
-const dateValue = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : '';
+const dateValue = (value: unknown) => value ? mogadishuDateKey(String(value)) : '';
 const money = (value: unknown) => Number(value || 0).toFixed(2);
 const message = (error: unknown) => axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : 'Something went wrong';
 
@@ -110,7 +111,7 @@ export default function CashTransactionsPage() {
   async function remove(entry: Row) { setSaving(true); try { await journalEntryApi.remove(entry.id); showToast('Draft cash transaction deleted', 'success'); setPendingAction(null); await load(); } catch (error) { showToast(message(error), 'error'); } finally { setSaving(false); } }
   const columns: DashboardTableColumn<Row>[] = [
     { key: 'number', header: 'Transaction', cell: (row) => <span className="font-bold text-primary">{String(row.entry_number || `#${row.id}`)}</span> },
-    { key: 'date', header: 'Date', cell: (row) => dateValue(row.entry_date) },
+    { key: 'date', header: 'Date', cell: (row) => formatBusinessDate(row.entry_date) },
     { key: 'type', header: 'Type', cell: (row) => typeFor(row) === 'receipt' ? <span className="flex items-center gap-1 text-emerald-600"><ArrowDownToLine className="size-4" /> Receipt</span> : <span className="flex items-center gap-1 text-rose-600"><ArrowUpFromLine className="size-4" /> Payment</span> },
     { key: 'account', header: 'Cash / Bank Account', cell: (row) => String(banks.find((bank) => Number(bank.journal_id) === Number(row.journal_id))?.account_name || '—') },
     { key: 'reference', header: 'Reference', cell: (row) => String(row.reference || '—') },

@@ -14,13 +14,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
 import AccountingConfirmDialog from './AccountingConfirmDialog';
 import { actionBtnDelete, actionBtnEdit, actionBtnView, btnCreatePage, dashboardSelectClass, dashboardStatusBadgeClass, pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
+import { formatBusinessDate, mogadishuDateKey } from '@/lib/tz';
 
 type Row = { id: number; [key: string]: unknown };
 type Allocation = { bill_id: number; allocated_amount: number };
 type Form = { vendor_id: string; bank_account_id: string; payment_method_id: string; payment_date: string; currency_id: string; exchange_rate: string; amount: string; reference: string; memo: string; allocations: Allocation[] };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => mogadishuDateKey();
 const empty = (): Form => ({ vendor_id: '', bank_account_id: '', payment_method_id: '', payment_date: today(), currency_id: '', exchange_rate: '1', amount: '', reference: '', memo: '', allocations: [] });
-const day = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : '';
+const day = (value: unknown) => value ? mogadishuDateKey(String(value)) : '';
 const money = (value: unknown, code = '') => `${code ? `${code} ` : ''}${Number(value || 0).toFixed(2)}`;
 const message = (error: unknown) => axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : 'Something went wrong';
 
@@ -142,7 +143,7 @@ export default function VendorPaymentsPage() {
   }
   const columns: DashboardTableColumn<VendorPayment>[] = [
     { key: 'number', header: 'Payment', cell: (row) => <span className="font-bold text-primary">{row.payment_number}</span> },
-    { key: 'date', header: 'Date', cell: (row) => day(row.payment_date) },
+    { key: 'date', header: 'Date', cell: (row) => formatBusinessDate(row.payment_date) },
     { key: 'vendor', header: 'Vendor', cell: (row) => row.vendors?.name || '—' },
     { key: 'method', header: 'Method', cell: (row) => row.payment_methods?.name || '—' },
     { key: 'account', header: 'Payment Account', cell: (row) => row.bank_accounts?.account_name || row.payment_methods?.chart_of_accounts?.name || '—' },

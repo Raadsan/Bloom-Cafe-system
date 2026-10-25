@@ -52,7 +52,7 @@ import {
   chartTooltipStyle,
   chartAxisTick,
 } from "@/lib/dashboard-ui";
-import { formatDate } from "@/lib/tz";
+import { formatDate, mogadishuDateKey } from "@/lib/tz";
 
 function formatLabel(value: string) {
   if (!value) return "—";
@@ -80,10 +80,8 @@ export default function ClientsReportPage() {
   const [data, setData] = useState<ClientsReportData | null>(null);
   const [search, setSearch] = useState("");
   const [dateRange, setDateRange] = useState({
-    startDate: new Date(new Date().setDate(new Date().getDate() - 30))
-      .toISOString()
-      .split("T")[0],
-    endDate: new Date().toISOString().split("T")[0],
+    startDate: mogadishuDateKey(new Date(Date.now() - 30 * 86_400_000)),
+    endDate: mogadishuDateKey(),
   });
   const { showToast } = useToast();
 

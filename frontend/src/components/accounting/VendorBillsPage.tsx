@@ -20,6 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
 import AccountingConfirmDialog from './AccountingConfirmDialog';
 import { actionBtnDelete, actionBtnEdit, actionBtnView, btnCreatePage, dashboardSelectClass, pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
+import { formatBusinessDate, mogadishuDateKey } from '@/lib/tz';
 
 type Row = { id: number; [key: string]: unknown };
 type Line = Omit<VendorBillLine, 'id' | 'subtotal'>;
@@ -28,10 +29,10 @@ type Form = {
   payment_term_id: string; vendor_reference: string; notes: string; lines: Line[]; pay_vendor_now: boolean;
   payment_method_id: string; bank_account_id: string; amount_paid: string; payment_reference: string;
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => mogadishuDateKey();
 const emptyLine = (): Line => ({ line_type: 'product', product_id: null, expense_account_id: null, description: '', quantity: 1, unit_price: 0, discount_percent: 0, tax_id: null, amount: 0 });
 const emptyForm = (): Form => ({ vendor_id: '', reversed_bill_id: '', bill_date: today(), received_date: today(), currency_id: '', exchange_rate: '1', payment_term_id: '', vendor_reference: '', notes: '', lines: [emptyLine()], pay_vendor_now: false, payment_method_id: '', bank_account_id: '', amount_paid: '', payment_reference: '' });
-const dateValue = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : '';
+const dateValue = (value: unknown) => value ? mogadishuDateKey(String(value)) : '';
 const apiDate = (value: string) => new Date(`${value}T00:00:00.000Z`).toISOString();
 const money = (value: unknown) => Number(value || 0).toFixed(2);
 const errorMessage = (error: unknown) => axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : 'Something went wrong';
@@ -215,8 +216,8 @@ export default function VendorBillsPage({ kind = 'bill' }: { kind?: 'bill' | 're
     { key: 'number', header: 'Bill', cell: (row) => <span className="font-bold text-primary">{row.bill_number}</span> },
     { key: 'vendor', header: 'Vendor', cell: (row) => row.vendors?.name || `#${row.vendor_id}` },
     { key: 'reference', header: 'Vendor Reference', cell: (row) => String(row.vendor_reference || '—') },
-    { key: 'date', header: 'Bill Date', cell: (row) => dateValue(row.bill_date) },
-    { key: 'due', header: 'Due Date', cell: (row) => dateValue(row.due_date) },
+    { key: 'date', header: 'Bill Date', cell: (row) => formatBusinessDate(row.bill_date) },
+    { key: 'due', header: 'Due Date', cell: (row) => formatBusinessDate(row.due_date) },
     { key: 'status', header: 'Status', align: 'center', cell: (row) => <Status bill={row} /> },
     { key: 'total', header: 'Total', align: 'right', cell: (row) => <span className="font-semibold">{row.currencies?.code} {money(row.amount_total)}</span> },
     { key: 'paidAmount', header: 'Paid', align: 'right', cell: (row) => money(row.amount_paid) },

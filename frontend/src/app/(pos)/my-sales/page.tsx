@@ -57,7 +57,7 @@ import {
   chartAxisTick,
 } from "@/lib/dashboard-ui";
 import { businessDateKey, dateFromBusinessKey, formatLocalKey } from "@/lib/businessDay";
-import { formatDateTime } from "@/lib/tz";
+import { formatDateTime, mogadishuDateKey } from "@/lib/tz";
 
 type DatePreset = "today" | "yesterday" | "week" | "last-month" | "custom";
 
@@ -83,7 +83,9 @@ function getPresetRange(preset: Exclude<DatePreset, "custom">) {
 
 function getDayName(dateStr: string) {
   const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  return days[new Date(dateStr).getDay()];
+  // Use the Mogadishu date key to get the correct day in Somalia time
+  const key = mogadishuDateKey(dateStr);
+  return days[new Date(`${key}T12:00:00Z`).getUTCDay()];
 }
 
 export default function MySalesPage() {

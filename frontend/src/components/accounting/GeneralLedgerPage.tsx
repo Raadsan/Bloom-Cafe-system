@@ -14,6 +14,7 @@ import { useToast } from '@/components/ui/toast';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
 import { actionBtnDelete, actionBtnEdit, actionBtnView, btnCreatePage, dashboardSelectClass } from '@/lib/dashboard-ui';
+import { formatBusinessDate, mogadishuDateKey } from '@/lib/tz';
 
 type Row = { id: number; [key: string]: unknown };
 type Kind = 'journals' | 'journal-entries';
@@ -23,12 +24,12 @@ type EntryForm = { company_id: string; journal_id: string; entry_number: string;
 
 const blankJournal: JournalForm = { company_id: '', name: '', code: '', journal_type: 'general', default_debit_account_id: '', default_credit_account_id: '', currency_id: '', sequence_prefix: '', next_sequence: '1', is_active: true, allow_manual_entries: false };
 const blankLine = (): Line => ({ account_id: '', label: '', debit: '', credit: '' });
-const blankEntry: EntryForm = { company_id: '', journal_id: '', entry_number: '', entry_date: new Date().toISOString().slice(0, 10), fiscal_period_id: '', reference: '', narration: '', state: 'draft', lines: [blankLine(), blankLine()] };
+const blankEntry: EntryForm = { company_id: '', journal_id: '', entry_number: '', entry_date: mogadishuDateKey(), fiscal_period_id: '', reference: '', narration: '', state: 'draft', lines: [blankLine(), blankLine()] };
 
 
 function message(error: unknown) { if (axios.isAxiosError(error)) return error.response?.data?.message || error.message; return error instanceof Error ? error.message : 'Something went wrong'; }
 function isoDate(value: string) { return new Date(`${value}T00:00:00.000Z`).toISOString(); }
-function dateValue(value: unknown) { return value ? new Date(String(value)).toISOString().slice(0, 10) : ''; }
+function dateValue(value: unknown) { return value ? mogadishuDateKey(String(value)) : ''; }
 function money(value: number) { return new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value); }
 function title(value: unknown) { return String(value ?? '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()); }
 
@@ -65,7 +66,7 @@ export default function GeneralLedgerPage({ kind }: { kind: Kind }) {
     if (isJournals) setJournalForm({ ...blankJournal, company_id: companies.length === 1 ? String(companies[0].id) : '' });
     else {
       const companyId = companies.length === 1 ? String(companies[0].id) : '';
-      const today = new Date().toISOString().slice(0, 10);
+      const today = mogadishuDateKey();
       const manualJournals = journals.filter((row) => row.allow_manual_entries && row.is_active && (!companyId || String(row.company_id) === companyId));
       const openPeriod = periods.find((period) => period.state === 'open' && dateValue(period.start_date) <= today && dateValue(period.end_date) >= today && (!companyId || String(fiscalYearMap.get(Number(period.fiscal_year_id))?.company_id) === companyId));
       const year = today.slice(0, 4);
@@ -106,7 +107,7 @@ export default function GeneralLedgerPage({ kind }: { kind: Kind }) {
     { key: 'actions', header: 'Actions', align: 'right', cell: (row) => <div className="flex justify-end gap-1"><button onClick={() => openEdit(row)} className={actionBtnEdit}><Edit3 className="size-4" /></button><button onClick={() => { setSelected(row); setDeleteOpen(true); }} className={actionBtnDelete}><Trash2 className="size-4" /></button></div> },
   ] : [
     { key: 'number', header: 'Entry Number', cell: (row) => <span className="font-mono font-bold text-primary">{String(row.entry_number || `Draft #${row.id}`)}</span> },
-    { key: 'date', header: 'Date', cell: (row) => dateValue(row.entry_date) },
+    { key: 'date', header: 'Date', cell: (row) => formatBusinessDate(row.entry_date) },
     { key: 'journal', header: 'Journal', cell: (row) => String(journalMap.get(Number(row.journal_id))?.name || '—') },
     { key: 'reference', header: 'Reference', cell: (row) => String(row.reference || '—') },
     { key: 'narration', header: 'Narration', cell: (row) => <span className="block max-w-[220px] truncate">{String(row.narration || '—')}</span> },

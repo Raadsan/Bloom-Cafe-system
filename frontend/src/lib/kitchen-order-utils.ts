@@ -1,4 +1,4 @@
-import { formatDistanceToNow } from "date-fns";
+import { formatTimeAgo } from "@/lib/tz";
 import { Order } from "@/lib/api/restaurant/orderApi";
 import { MenuItem } from "@/lib/api/restaurant/menuItemApi";
 
@@ -36,11 +36,7 @@ export function getOrderCoverImage(order: Order, menuItems: MenuItem[] = []) {
 
 export function getElapsedLabel(createdAt?: string) {
   if (!createdAt) return "Just now";
-  try {
-    return formatDistanceToNow(new Date(createdAt), { addSuffix: false }) + " ago";
-  } catch {
-    return "Just now";
-  }
+  return formatTimeAgo(createdAt);
 }
 
 /** Kitchen queue — new tickets (includes paid orders awaiting prep). */

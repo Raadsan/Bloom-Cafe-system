@@ -24,7 +24,7 @@ import {
   dashboardTableHeadRowClass,
   dashboardTableHeadClass,
 } from "@/lib/dashboard-ui";
-import { formatDate } from "@/lib/tz";
+import { formatDate, mogadishuDateKey } from "@/lib/tz";
 import {
   Table,
   TableBody,
@@ -62,10 +62,8 @@ export default function RevenuePage() {
   const [search, setSearch] = useState("");
   const [pageSize, setPageSize] = useState(10);
   const [dateRange, setDateRange] = useState({
-    startDate: new Date(new Date().setDate(new Date().getDate() - 30))
-      .toISOString()
-      .split("T")[0],
-    endDate: new Date().toISOString().split("T")[0],
+    startDate: mogadishuDateKey(new Date(Date.now() - 30 * 86_400_000)),
+    endDate: mogadishuDateKey(),
   });
   const { showToast } = useToast();
 
@@ -148,7 +146,7 @@ export default function RevenuePage() {
     const rows = filteredItems.map((item) => [
       item.name,
       item.orderId,
-      new Date(item.date).toLocaleDateString('en-GB', { timeZone: 'Africa/Mogadishu' }),
+      formatDate(item.date),
       item.quantity,
       item.costPrice,
       item.sellingPrice,

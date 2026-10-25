@@ -108,7 +108,7 @@ function chartLabel(dateValue: unknown) {
     key,
     label: Number.isNaN(parsed.getTime())
       ? key
-      : parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+      : parsed.toLocaleDateString('en-GB', { timeZone: 'Africa/Mogadishu', month: 'short', day: 'numeric' }),
   };
 }
 

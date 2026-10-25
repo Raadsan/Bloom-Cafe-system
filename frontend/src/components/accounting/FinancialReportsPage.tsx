@@ -12,7 +12,7 @@ import { accountingJournalApi } from '@/lib/api/accounting/ledger/journalApi';
 import { useToast } from '@/components/ui/toast';
 import { pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
-import { nowInEAT } from '@/lib/tz';
+import { formatBusinessDate, mogadishuDateKey, nowInEAT } from '@/lib/tz';
 
 export type FinancialReportKind = 'general-ledger' | 'trial-balance' | 'profit-and-loss' | 'balance-sheet' | 'cash-flow' | 'journal-report';
 type Row = { id?: number; [key: string]: unknown };
@@ -28,9 +28,10 @@ const descriptions: Record<FinancialReportKind, string> = {
   'cash-flow': 'Track cash and bank inflows, outflows, and closing balances.',
   'journal-report': 'Audit posted journal entries and their balanced accounting lines.',
 };
-const today = () => new Date().toISOString().slice(0, 10);
-const yearStart = () => `${new Date().getFullYear()}-01-01`;
-const dateValue = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : '';
+
+const today = () => mogadishuDateKey();
+const yearStart = () => `${mogadishuDateKey().slice(0, 4)}-01-01`;
+const dateValue = (value: unknown) => value ? formatBusinessDate(String(value)) : '';
 const money = (value: unknown) => Number(value || 0).toFixed(2);
 const message = (error: unknown) => axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : 'Unable to load report';
 

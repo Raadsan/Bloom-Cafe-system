@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
 import AccountingConfirmDialog from './AccountingConfirmDialog';
 import { actionBtnDelete, actionBtnEdit, actionBtnView, btnCreatePage, dashboardSelectClass, pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
+import { formatBusinessDate, mogadishuDateKey } from '@/lib/tz';
 
 type Row = { id: number; [key: string]: unknown };
 type Line = Omit<CustomerInvoiceLine, 'id' | 'products' | 'subtotal'>;
@@ -23,11 +24,11 @@ type Form = {
   customer_id: string; invoice_date: string; due_date: string; payment_term_id: string; notes: string; lines: Line[];
   receive_payment_now: boolean; payment_method_id: string; amount_received: string; payment_reference: string;
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => mogadishuDateKey();
 const emptyLine = (): Line => ({ product_id: null, description: '', quantity: 1, unit_price: 0, discount_percent: 0, tax_id: null });
 const emptyForm = (): Form => ({ customer_id: '', invoice_date: today(), due_date: today(), payment_term_id: '', notes: '', lines: [emptyLine()], receive_payment_now: false, payment_method_id: '', amount_received: '', payment_reference: '' });
 const apiDate = (value: string) => new Date(`${value}T00:00:00.000Z`).toISOString();
-const dateValue = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : '';
+const dateValue = (value: unknown) => value ? mogadishuDateKey(String(value)) : '';
 const money = (value: unknown, code = '') => `${code ? `${code} ` : ''}${Number(value || 0).toFixed(2)}`;
 const errorMessage = (error: unknown) => axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : 'Something went wrong';
 
@@ -194,8 +195,8 @@ export default function CustomerInvoicesPage() {
   const columns: DashboardTableColumn<CustomerInvoice>[] = [
     { key: 'number', header: 'Invoice', cell: (row) => <span className="font-bold text-primary">{row.invoice_number}</span> },
     { key: 'customer', header: 'Customer', cell: (row) => row.customers?.name || `#${row.customer_id}` },
-    { key: 'date', header: 'Invoice Date', cell: (row) => dateValue(row.invoice_date) },
-    { key: 'due', header: 'Due Date', cell: (row) => dateValue(row.due_date) },
+    { key: 'date', header: 'Invoice Date', cell: (row) => formatBusinessDate(row.invoice_date) },
+    { key: 'due', header: 'Due Date', cell: (row) => formatBusinessDate(row.due_date) },
     { key: 'currency', header: 'Currency', cell: (row) => row.currencies?.code || '—' },
     { key: 'status', header: 'Status', align: 'center', cell: (row) => <Status invoice={row} /> },
     { key: 'subtotal', header: 'Subtotal', align: 'right', cell: (row) => money(row.amount_untaxed) },

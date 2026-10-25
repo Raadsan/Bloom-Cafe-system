@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { format } from "date-fns";
+import { formatDate, formatTime, mogadishuDateKey } from "@/lib/tz";
 import { Eye, Search, Trash2 } from "lucide-react";
 import { Order, OrderStatus } from "@/lib/api/restaurant/orderApi";
 import { Button } from "@/components/ui/button";
@@ -53,7 +53,7 @@ function getLocationLabel(order: Order) {
 
 /**
  * Parses an order's timestamp into separate date, time, and dayKey strings
- * using the browser's LOCAL timezone (so "12:47 AM" is always local time).
+ * using Somalia timezone (Africa/Mogadishu).
  */
 function parseOrderDate(order: Order): { date: string; time: string; dayKey: string } {
   const raw = order.createdAt || order.updatedAt;
@@ -61,25 +61,37 @@ function parseOrderDate(order: Order): { date: string; time: string; dayKey: str
   try {
     const dt = new Date(raw);
     return {
-      date: format(dt, "MMM d, yyyy"),   // e.g. "Sep 30, 2026"
-      time: format(dt, "h:mm a"),        // e.g. "12:47 AM"
-      dayKey: format(dt, "yyyy-MM-dd"),  // e.g. "2026-09-30" — used for grouping
+      date: dt.toLocaleDateString("en-GB", {
+        timeZone: "Africa/Mogadishu",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }),
+      time: formatTime(dt),
+      dayKey: mogadishuDateKey(dt),
     };
   } catch {
     return { date: "—", time: "", dayKey: "" };
   }
 }
 
-/** Returns a human-friendly label for a day key relative to today */
+/** Returns a human-friendly label for a day key relative to Somalia today */
 function dayLabel(dayKey: string): string {
   if (!dayKey) return "Unknown Date";
-  const today = format(new Date(), "yyyy-MM-dd");
-  const yesterday = format(new Date(Date.now() - 86_400_000), "yyyy-MM-dd");
+  const today = mogadishuDateKey();
+  const yesterday = mogadishuDateKey(new Date(Date.now() - 86_400_000));
   if (dayKey === today) return "Today";
   if (dayKey === yesterday) return "Yesterday";
   try {
     const [y, m, d] = dayKey.split("-").map(Number);
-    return format(new Date(y, m - 1, d), "EEEE, MMM d, yyyy");
+    const date = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    return date.toLocaleDateString("en-GB", {
+      timeZone: "Africa/Mogadishu",
+      weekday: "long",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
   } catch {
     return dayKey;
   }

@@ -32,7 +32,7 @@ import {
   Cell
 } from "recharts";
 import { Order } from "@/lib/api/restaurant/orderApi";
-import { isToday, isThisMonth, format, subDays, subMonths } from "date-fns";
+import { mogadishuDateKey } from "@/lib/tz";
 import {
   dashboardPageClass,
   dashboardPageStyle,
@@ -58,14 +58,18 @@ import {
 
 export default function WaiterDashboard({ orders }: { orders: Order[] }) {
   const stats = useMemo(() => {
-    const todayOrders = orders.filter(o => isToday(o.createdAt ? new Date(o.createdAt) : new Date()));
-    const thisMonthOrders = orders.filter(o => isThisMonth(o.createdAt ? new Date(o.createdAt) : new Date()));
+    // All comparisons use Somalia date keys so results are timezone-independent
+    const todayKey = mogadishuDateKey();
+    const thisMonthPrefix = todayKey.slice(0, 7); // "YYYY-MM"
 
-    const lastMonthDate = subMonths(new Date(), 1);
-    const lastMonthOrders = orders.filter(o => {
-      const d = o.createdAt ? new Date(o.createdAt) : new Date();
-      return d.getMonth() === lastMonthDate.getMonth() && d.getFullYear() === lastMonthDate.getFullYear();
-    });
+    // Last month: subtract one month from today's Somalia date
+    const todayDate = new Date(`${todayKey}T12:00:00Z`);
+    const lastMonthDate = new Date(Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth() - 1, 1));
+    const lastMonthPrefix = `${lastMonthDate.getUTCFullYear()}-${String(lastMonthDate.getUTCMonth() + 1).padStart(2, '0')}`;
+
+    const todayOrders = orders.filter(o => mogadishuDateKey(o.createdAt as string | undefined) === todayKey);
+    const thisMonthOrders = orders.filter(o => mogadishuDateKey(o.createdAt as string | undefined).startsWith(thisMonthPrefix));
+    const lastMonthOrders = orders.filter(o => mogadishuDateKey(o.createdAt as string | undefined).startsWith(lastMonthPrefix));
 
     const successOrders = orders.filter(o => o.status === 'served' || o.status === 'paid' || o.status === 'completed');
     const pendingOrders = orders.filter(o => ['pending', 'preparing', 'ready'].includes(o.status));
@@ -87,16 +91,21 @@ export default function WaiterDashboard({ orders }: { orders: Order[] }) {
   }, [orders]);
 
   const weeklyData = useMemo(() => {
-    const days = [];
+    // Build the last 7 days in Somalia time
+    const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const days: { key: string; name: string }[] = [];
     for (let i = 6; i >= 0; i--) {
-      const date = subDays(new Date(), i);
-      const dayName = format(date, 'EEE');
-      const dateStr = format(date, 'yyyy-MM-dd');
-
-      const count = orders.filter(o => format(o.createdAt ? new Date(o.createdAt) : new Date(), 'yyyy-MM-dd') === dateStr).length;
-      days.push({ name: dayName, orders: count });
+      const d = new Date(Date.now() - i * 86_400_000);
+      const key = mogadishuDateKey(d);
+      // day-of-week from the YYYY-MM-DD key (avoids browser timezone)
+      const dayIndex = new Date(`${key}T12:00:00Z`).getUTCDay();
+      days.push({ key, name: DAY_NAMES[dayIndex] });
     }
-    return days;
+
+    return days.map(({ key, name }) => ({
+      name,
+      orders: orders.filter(o => mogadishuDateKey(o.createdAt as string | undefined) === key).length,
+    }));
   }, [orders]);
 
   const statusBarData = useMemo(() => {

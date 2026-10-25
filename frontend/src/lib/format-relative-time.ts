@@ -23,7 +23,7 @@ export function formatRelativeTime(dateStr?: string): string {
     timeZone: "Africa/Mogadishu",
     month: "short",
     day: "numeric",
-    year: date.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
+    year: date.toLocaleDateString("en-CA", { timeZone: "Africa/Mogadishu" }).slice(0, 4) !== new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Mogadishu" }).slice(0, 4) ? "numeric" : undefined,
   });
 }
 

@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import DashboardDataTable, { type DashboardTableColumn } from '@/components/shared/DashboardDataTable';
 import AccountingConfirmDialog from './AccountingConfirmDialog';
 import { actionBtnDelete, actionBtnEdit, actionBtnView, btnCreatePage, dashboardSelectClass, dashboardStatusBadgeClass, pageHeaderTitleClass, pageHeaderWrapperClass } from '@/lib/dashboard-ui';
+import { formatBusinessDate, mogadishuDateKey } from '@/lib/tz';
 
 type Line = {
   product_id?: number | null; description: string; quantity: number; unit_price: number;
@@ -20,9 +21,9 @@ type Form = {
   reversed_invoice_id: string; invoice_date: string; customer_reference: string;
   notes: string; lines: Line[];
 };
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => mogadishuDateKey();
 const emptyForm = (): Form => ({ reversed_invoice_id: '', invoice_date: today(), customer_reference: '', notes: '', lines: [] });
-const dateValue = (value: unknown) => value ? new Date(String(value)).toISOString().slice(0, 10) : '';
+const dateValue = (value: unknown) => value ? mogadishuDateKey(String(value)) : '';
 const money = (value: unknown, code = '') => `${code ? `${code} ` : ''}${Number(value || 0).toFixed(2)}`;
 const errorMessage = (error: unknown) => axios.isAxiosError(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : 'Something went wrong';
 
@@ -134,7 +135,7 @@ export default function CreditNotesPage() {
   }
   const columns: DashboardTableColumn<CreditNote>[] = [
     { key: 'number', header: 'Credit Note', cell: (note) => <span className="font-bold text-primary">{note.invoice_number}</span> },
-    { key: 'date', header: 'Date', cell: (note) => dateValue(note.invoice_date) },
+    { key: 'date', header: 'Date', cell: (note) => formatBusinessDate(note.invoice_date) },
     { key: 'customer', header: 'Customer', cell: (note) => note.customers?.name || '—' },
     { key: 'invoice', header: 'Original Invoice', cell: (note) => note.customer_invoices?.invoice_number || '—' },
     { key: 'currency', header: 'Currency', cell: (note) => note.currencies?.code || '—' },

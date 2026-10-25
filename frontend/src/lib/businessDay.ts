@@ -7,6 +7,8 @@
  * matches the server's EAT date.
  */
 
+import { mogadishuDateKey } from "@/lib/tz";
+
 const BUSINESS_TZ_OFFSET_MINUTES = -180;
 
 // ── Server clock sync ────────────────────────────────────────────
@@ -61,7 +63,7 @@ export function getServerNow(): Date {
 
 /**
  * Returns the cached business date from the server sync,
- * or computes it from the (adjusted) instant.
+ * or computes it from the (adjusted) instant using Somalia timezone.
  */
 export function businessDateKey(instant?: Date): string {
   // If no instant was given and we have a cached server business date, use it
@@ -69,11 +71,7 @@ export function businessDateKey(instant?: Date): string {
     return _serverBusinessDate;
   }
   const now = instant || getServerNow();
-  const local = new Date(now.getTime() - BUSINESS_TZ_OFFSET_MINUTES * 60 * 1000);
-  const year = local.getUTCFullYear();
-  const month = local.getUTCMonth();
-  const day = local.getUTCDate();
-  return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return mogadishuDateKey(now);
 }
 
 export function addBusinessDays(key: string, days: number): string {
@@ -89,10 +87,7 @@ export function dateFromBusinessKey(key: string): Date {
 }
 
 export function formatLocalKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return mogadishuDateKey(date);
 }
 
 /**

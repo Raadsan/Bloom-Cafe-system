@@ -48,12 +48,13 @@ import {
   pageHeaderTitleClass,
   pageHeaderWrapperClass,
 } from "@/lib/dashboard-ui";
-import { isToday, format, subDays } from "date-fns";
+import { mogadishuDateKey } from "@/lib/tz";
 
 export default function KitchenDashboard({ orders }: { orders: Order[] }) {
   const [categoryData, setCategoryData] = useState<Array<{ name: string; value: number }>>([]);
   const stats = useMemo(() => {
-    const todayOrders = orders.filter(o => isToday(o.createdAt ? new Date(o.createdAt) : new Date()));
+    const todayKey = mogadishuDateKey();
+    const todayOrders = orders.filter(o => o.createdAt && mogadishuDateKey(o.createdAt) === todayKey);
     
     const inQueue = todayOrders.filter(o => o.status === 'pending').length;
     const preparing = todayOrders.filter(o => o.status === 'preparing').length;
@@ -69,12 +70,13 @@ export default function KitchenDashboard({ orders }: { orders: Order[] }) {
 
   const weeklyData = useMemo(() => {
     const days = [];
+    const nowMs = Date.now();
     for (let i = 6; i >= 0; i--) {
-      const date = subDays(new Date(), i);
-      const dayName = format(date, 'EEE');
-      const dateStr = format(date, 'yyyy-MM-dd');
+      const d = new Date(nowMs - i * 86_400_000);
+      const dateStr = mogadishuDateKey(d);
+      const dayName = d.toLocaleDateString('en-GB', { timeZone: 'Africa/Mogadishu', weekday: 'short' });
       
-      const count = orders.filter(o => o.createdAt && format(new Date(o.createdAt), 'yyyy-MM-dd') === dateStr).length;
+      const count = orders.filter(o => o.createdAt && mogadishuDateKey(o.createdAt) === dateStr).length;
       days.push({ name: dayName, orders: count });
     }
     return days;
