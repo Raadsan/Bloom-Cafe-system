@@ -1,6 +1,7 @@
 export const ORDERS_CHANGED = "orders_changed";
 export const MENU_CHANGED = "menu_changed";
 export const POS_SOFT_REFRESH = "pos_soft_refresh";
+export const POS_SESSION_CHANGED = "pos_session_changed";
 export const REFRESH_NOTIFICATIONS = "refresh_notifications";
 export const NOTIFICATION_READ = "notification_read";
 export const NOTIFICATIONS_MARKED_ALL_READ = "notifications_marked_all_read";
@@ -23,6 +24,10 @@ export function dispatchMenuChanged(detail: Record<string, unknown> = {}) {
 
 export function dispatchPosSoftRefresh() {
   window.dispatchEvent(new CustomEvent(POS_SOFT_REFRESH));
+}
+
+export function dispatchPosSessionChanged() {
+  window.dispatchEvent(new CustomEvent(POS_SESSION_CHANGED));
 }
 
 export function dispatchRefreshNotifications() {

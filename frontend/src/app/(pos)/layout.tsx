@@ -19,7 +19,18 @@ import {
   Receipt,
   Calendar,
   Search,
+  Lock,
+  AlertCircle,
+  Clock,
+  AlertTriangle,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import { dispatchPosSoftRefresh, onDebouncedEvent, ORDERS_CHANGED, POS_SOFT_REFRESH } from "@/lib/live-updates";
 import { orderApi, Order } from "@/lib/api/restaurant/orderApi";
 import { receiptSettingsApi, ReceiptSettings } from "@/lib/api/restaurant/receiptSettingsApi";
@@ -29,6 +40,8 @@ import PosHeaderNotifications from "@/components/pos/PosHeaderNotifications";
 import { businessDateKey, syncServerTime, getServerNow } from "@/lib/businessDay";
 import { formatTime } from "@/lib/tz";
 import { PosSearchProvider } from "@/context/PosSearchContext";
+import { PosSessionProvider, usePosSession } from "@/context/PosSessionContext";
+import PosCloseSessionModal from "@/components/pos/PosCloseSessionModal";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -92,6 +105,76 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
   const [clock, setClock] = useState("");
   const [brandLogo, setBrandLogo] = useState(STATIC_APP_LOGO);
   const [brandName, setBrandName] = useState("Bloom POS");
+
+  const {
+    currentSession,
+    active: sessionActive,
+    closeSessionModalOpen,
+    setCloseSessionModalOpen,
+  } = usePosSession();
+
+  const isAdminOrManager = useMemo(() => {
+    const role = (user?.role || "").toLowerCase();
+    return role.includes("admin") || role.includes("manager") || role === "super_admin";
+  }, [user]);
+
+  // Overdue Shift Warning Modal state (reminds cashier every 20 minutes when shift passes scheduled end time)
+  const [overdueModalOpen, setOverdueModalOpen] = useState(false);
+  const [snoozeUntil, setSnoozeUntil] = useState<number>(0);
+
+  const formattedEndTime = useMemo(() => {
+    if (!currentSession?.endTime) return "04:00 AM";
+    try {
+      return formatTime(currentSession.endTime);
+    } catch {
+      return "04:00 AM";
+    }
+  }, [currentSession?.endTime]);
+
+  const isShiftOverdue = useMemo(() => {
+    if (!sessionActive || !currentSession?.endTime) return false;
+    try {
+      const end = new Date(currentSession.endTime);
+      return getServerNow().getTime() > end.getTime();
+    } catch {
+      return false;
+    }
+  }, [sessionActive, currentSession, clock]);
+
+  const overdueMinutes = useMemo(() => {
+    if (!isShiftOverdue || !currentSession?.endTime) return 0;
+    try {
+      const end = new Date(currentSession.endTime);
+      const diffMs = getServerNow().getTime() - end.getTime();
+      return Math.max(1, Math.floor(diffMs / 60000));
+    } catch {
+      return 0;
+    }
+  }, [isShiftOverdue, currentSession, clock]);
+
+  // Check every 10 seconds and trigger pop-up immediately when closing time passes, recurring every 20 minutes if snoozed
+  useEffect(() => {
+    const checkOverdue = () => {
+      if (!sessionActive || !currentSession?.endTime) return;
+      try {
+        const end = new Date(currentSession.endTime).getTime();
+        const now = getServerNow().getTime();
+        if (now > end && Date.now() >= snoozeUntil && !overdueModalOpen) {
+          setOverdueModalOpen(true);
+        }
+      } catch {}
+    };
+
+    checkOverdue();
+    const interval = setInterval(checkOverdue, 10_000);
+    return () => clearInterval(interval);
+  }, [sessionActive, currentSession?.endTime, snoozeUntil, overdueModalOpen]);
+
+  const handleSnoozeOverdue = () => {
+    // Snooze popup for 20 minutes as requested
+    setSnoozeUntil(Date.now() + 20 * 60 * 1000);
+    setOverdueModalOpen(false);
+  };
 
   // Recent orders popup with date & search filters
   const [showRecentOrders, setShowRecentOrders] = useState(false);
@@ -248,6 +331,45 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
               <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
               Online
             </span>
+          </div>
+
+          {/* Session Status & Shift Control */}
+          <div className="hidden lg:flex items-center gap-2 ml-2 pl-2 border-l border-zinc-200">
+            {sessionActive && currentSession ? (
+              <div className="flex items-center gap-1.5">
+                <span className={cn(
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-2xs transition-all",
+                  isShiftOverdue
+                    ? "bg-amber-50 text-amber-900 border-amber-300"
+                    : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                )}>
+                  <span className={cn("size-2 rounded-full animate-pulse", isShiftOverdue ? "bg-amber-500" : "bg-emerald-500")} />
+                  <span>Session #{currentSession.id}</span>
+                  <span className={isShiftOverdue ? "text-amber-700 font-semibold" : "text-emerald-600/80 font-normal"}>
+                    · {isShiftOverdue ? `Overdue by ${overdueMinutes}m (${formattedEndTime})` : `Closes at ${formattedEndTime}`}
+                  </span>
+                </span>
+                {isAdminOrManager && (
+                  <button
+                    type="button"
+                    onClick={() => setCloseSessionModalOpen(true)}
+                    className="h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200 transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
+                    title="Close Active Shift Session (Admin Close)"
+                  >
+                    <Lock className="size-3 text-rose-600" />
+                    <span>Close Shift</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div
+                className="h-7 px-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold shadow-2xs flex items-center gap-1.5"
+                title="No active shift session available"
+              >
+                <AlertCircle className="size-3.5 text-amber-600" />
+                <span>No Session Available</span>
+              </div>
+            )}
           </div>
 
           {/* Spacer to center nav */}
@@ -633,6 +755,72 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
           }
         `}} />
       )}
+      {/* Shift Session Close Modal (Admin only) */}
+      <PosCloseSessionModal
+        open={closeSessionModalOpen}
+        onOpenChange={setCloseSessionModalOpen}
+      />
+
+      {/* ── OVERDUE SHIFT REMINDER POPUP (every 15 min if shift passes scheduled end time) ── */}
+      <Dialog open={overdueModalOpen} onOpenChange={setOverdueModalOpen}>
+        <DialogContent className="sm:max-w-[440px] rounded-3xl p-0 overflow-hidden border border-amber-200 shadow-2xl bg-white [&>button]:hidden">
+          <div className="relative p-6 pt-7 text-center flex flex-col items-center">
+            {/* Ambient Background Glow */}
+            <div className="absolute top-0 inset-x-0 h-32 bg-gradient-to-b from-amber-500/15 via-amber-500/5 to-transparent pointer-events-none" />
+
+            {/* Icon */}
+            <div className="relative size-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shadow-sm mb-4">
+              <Clock className="size-8" />
+              <span className="absolute -bottom-1 -right-1 size-5 rounded-full bg-rose-500 text-white flex items-center justify-center text-[10px] font-black border-2 border-white shadow-xs">
+                !
+              </span>
+            </div>
+
+            {/* Header */}
+            <DialogHeader className="space-y-1.5 text-center">
+              <DialogTitle className="text-xl font-black text-zinc-900 tracking-tight">
+                Shift Closing Time Reached
+              </DialogTitle>
+              <DialogDescription className="text-sm text-zinc-500 leading-relaxed max-w-xs">
+                Session #{currentSession?.id} was scheduled to close at <strong className="text-zinc-800">{formattedEndTime}</strong>.
+              </DialogDescription>
+            </DialogHeader>
+
+            {/* Overdue alert box */}
+            <div className="mt-4 w-full bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-left flex items-start gap-3">
+              <div className="size-7 rounded-lg bg-amber-500/20 text-amber-800 flex items-center justify-center shrink-0 mt-0.5 font-black text-xs">
+                {overdueMinutes}m
+              </div>
+              <div className="text-xs text-amber-950 leading-relaxed">
+                <span className="font-bold">Overdue by {overdueMinutes} minutes:</span> If you are still serving orders, click <span className="font-semibold">Continue Working</span> to keep taking orders. This reminder will pop up again every 20 minutes until the session is closed.
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="mt-6 w-full flex flex-col sm:flex-row items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleSnoozeOverdue}
+                className="w-full sm:flex-1 h-11 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-sm shadow-md shadow-primary/25 transition-all cursor-pointer"
+              >
+                Continue Working
+              </button>
+              {isAdminOrManager && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverdueModalOpen(false);
+                    setCloseSessionModalOpen(true);
+                  }}
+                  className="w-full sm:w-auto h-11 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-sm transition-all cursor-pointer"
+                >
+                  Close Shift Now
+                </button>
+              )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </PermissionProvider>
   );
 }
@@ -641,7 +829,9 @@ export default function PosLayout({ children }: { children: React.ReactNode }) {
   return (
     <ProtectedRoute loginPath="/pos/login">
       <PosSearchProvider>
-        <PosLayoutInner>{children}</PosLayoutInner>
+        <PosSessionProvider>
+          <PosLayoutInner>{children}</PosLayoutInner>
+        </PosSessionProvider>
       </PosSearchProvider>
     </ProtectedRoute>
   );

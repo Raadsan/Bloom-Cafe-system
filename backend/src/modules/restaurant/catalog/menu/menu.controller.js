@@ -10,6 +10,7 @@ let compositesMenuEnsured = false;
 let suppliersMenuEnsured = false;
 let purchasesMenuEnsured = false;
 let ingredientsMenuEnsured = false;
+let posSessionsMenuEnsured = false;
 
 const roleMenusCache = new Map();
 const ROLE_MENUS_CACHE_TTL = 5 * 60 * 1000;
@@ -1070,6 +1071,81 @@ export async function ensureDailyReportMenuItem() {
     clearAuthCaches();
   } catch (error) {
     console.warn('ensureDailyReportMenuItem skipped:', error?.message);
+  }
+}
+
+export async function ensurePosSessionsMenuItem() {
+  if (posSessionsMenuEnsured) return;
+  try {
+    let sessionsMenu = await prisma.menu.findFirst({
+      where: { OR: [{ url: '/sessions' }, { title: 'POS Sessions' }, { title: 'Shift Sessions' }] },
+    });
+    const ordersMenu = await prisma.menu.findFirst({ where: { url: '/orders' } });
+    const order = (ordersMenu?.order || 2) + 1;
+
+    if (sessionsMenu) {
+      sessionsMenu = await prisma.menu.update({
+        where: { id: sessionsMenu.id },
+        data: {
+          title: 'Shift Sessions',
+          url: '/sessions',
+          icon: 'Clock',
+          moduleKey: 'RESTAURANT',
+          isActive: true,
+          order,
+        },
+      });
+    } else {
+      await prisma.menu.updateMany({
+        where: { moduleKey: 'RESTAURANT', order: { gte: order } },
+        data: { order: { increment: 1 } },
+      });
+      sessionsMenu = await prisma.menu.create({
+        data: {
+          title: 'Shift Sessions',
+          url: '/sessions',
+          icon: 'Clock',
+          order,
+          moduleKey: 'RESTAURANT',
+          isActive: true,
+        },
+      });
+    }
+
+    const roles = await prisma.role.findMany({
+      where: {
+        OR: [
+          { name: { contains: 'admin' } },
+          { name: { contains: 'Admin' } },
+          { name: { contains: 'manager' } },
+          { name: { contains: 'Manager' } },
+          { name: { contains: 'cashier' } },
+          { name: { contains: 'Cashier' } },
+        ],
+      },
+    });
+
+    for (const role of roles) {
+      await prisma.roleMenuAccess.upsert({
+        where: { roleId_menuId: { roleId: role.id, menuId: sessionsMenu.id } },
+        update: { canView: true },
+        create: {
+          roleId: role.id,
+          menuId: sessionsMenu.id,
+          canView: true,
+          canAdd: true,
+          canEdit: true,
+          canDelete: true,
+        },
+      });
+    }
+
+    clearRoleMenusCache();
+    clearAuthCaches();
+    posSessionsMenuEnsured = true;
+    console.log('✅ Shift Sessions menu ensured');
+  } catch (error) {
+    console.error('ensurePosSessionsMenuItem error:', error);
   }
 }
 

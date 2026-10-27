@@ -258,6 +258,8 @@ model order {
   user             user?            @relation(fields: [userId], references: [id], onDelete: SetNull)
   orderitem        orderitem[]
 
+  sessionId        Int?
+  posSession       pos_session?     @relation(fields: [sessionId], references: [id], onDelete: SetNull)
   payment payment?
 
   @@index([addressId])
@@ -270,6 +272,7 @@ model order {
   @@index([currencyId])
   @@index([accountingStatus])
   @@index([businessDate])
+  @@index([sessionId])
 }
 
 model business_day_close {
@@ -279,6 +282,31 @@ model business_day_close {
   reason       String   @db.VarChar(16)
   userId       Int?
   createdAt    DateTime @default(now())
+}
+
+model pos_session {
+  id           Int       @id @default(autoincrement())
+  sessionDate  DateTime  @db.Date
+  startTime    DateTime  @default(now())
+  endTime      DateTime
+  status       String    @default("OPEN")
+  openedById   Int
+  closedById   Int?
+  openingCash  Float     @default(0)
+  closingCash  Float?
+  totalSales   Float     @default(0)
+  totalOrders  Int       @default(0)
+  notes        String?   @db.Text
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  openedBy     user      @relation("SessionOpenedBy", fields: [openedById], references: [id])
+  closedBy     user?     @relation("SessionClosedBy", fields: [closedById], references: [id])
+  orders       order[]
+
+  @@index([sessionDate, status])
+  @@index([openedById])
+  @@index([closedById])
 }
 
 model orderitem {
@@ -491,6 +519,8 @@ model user {
   sentNotifications notification[] @relation("sentNotifications")
   expense           expense[]
   order             order[]
+  openedSessions    pos_session[]  @relation("SessionOpenedBy")
+  closedSessions    pos_session[]  @relation("SessionClosedBy")
   role              role           @relation(fields: [roleId], references: [id], onDelete: NoAction)
 
   @@index([roleId], map: "User_roleId_fkey")

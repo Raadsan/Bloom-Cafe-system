@@ -16,3 +16,4 @@ export { reportApi } from './reportApi';
 export { stockMovementApi } from './stockMovementApi';
 export { tableApi } from './tableApi';
 export { trackingApi } from './trackingApi';
+export { posSessionApi } from './posSessionApi';

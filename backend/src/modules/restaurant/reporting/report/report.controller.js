@@ -490,9 +490,32 @@ function formatPaymentMethodLabel(method, providerName) {
   return m.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
+// SESSIONS LIST — used by frontend filter dropdowns
+export const getSessionsList = async (req, res) => {
+  try {
+    const sessions = await prisma.pos_session.findMany({
+      orderBy: { startTime: 'desc' },
+      take: 200,
+      select: {
+        id: true,
+        sessionDate: true,
+        startTime: true,
+        endTime: true,
+        status: true,
+        openedBy: { select: { fullName: true, username: true } },
+      },
+    })
+    return res.status(200).json({ success: true, data: sessions })
+  } catch (error) {
+    console.error('getSessionsList Error:', error)
+    return res.status(500).json({ success: false, message: error.message })
+  }
+}
+
 // DAILY REPORT (TODAY'S REPORT - Comprehensive Sales & Wixii la gatay)
 export const getDailyReport = async (req, res) => {
   try {
+    const sessionId = req.query.sessionId ? Number(req.query.sessionId) : null
     const queryDate = req.query.date ? String(req.query.date).trim() : null
     const day = queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate)
       ? dateFromKey(queryDate)
@@ -503,13 +526,27 @@ export const getDailyReport = async (req, res) => {
 
     const completedSaleStatuses = ['paid', 'served', 'completed']
 
-    const orders = await prisma.order.findMany({
-      where: {
+    // If filtering by session, look up the session to use its time window
+    let sessionInfo = null
+    if (sessionId) {
+      sessionInfo = await prisma.pos_session.findUnique({ where: { id: sessionId } })
+    }
+
+    let orderWhere
+    if (sessionId && sessionInfo) {
+      // Filter orders that belong to this session
+      orderWhere = { sessionId }
+    } else {
+      orderWhere = {
         OR: [
           { businessDate: day },
           { createdAt: businessWindow(targetDateKey, targetDateKey) }
         ]
-      },
+      }
+    }
+
+    const orders = await prisma.order.findMany({
+      where: orderWhere,
       include: {
         table: true,
         customer: true,
@@ -681,6 +718,14 @@ export const getDailyReport = async (req, res) => {
       data: {
         reportType: 'daily',
         date: targetDateKey,
+        sessionId: sessionId || null,
+        session: sessionInfo ? {
+          id: sessionInfo.id,
+          sessionDate: sessionInfo.sessionDate,
+          startTime: sessionInfo.startTime,
+          endTime: sessionInfo.endTime,
+          status: sessionInfo.status,
+        } : null,
         summary: {
           totalOrders,
           completedOrders: totalCompleted,
@@ -1001,10 +1046,22 @@ export const getWeeklyAnalytics = async (req, res) => {
 // ORDERS REPORT (Detailed with Category & Item Sales)
 export const getOrdersReport = async (req, res) => {
   try {
+    const sessionId = req.query.sessionId ? Number(req.query.sessionId) : null
     const dateRange = parseDateRange(req.query)
+
+    // Build base filter: sessionId takes priority over date range
+    const baseFilter = sessionId
+      ? { sessionId }
+      : (dateRange ? { businessDate: dateRange } : {})
+
     const orderWhere = {
-      ...(dateRange ? { businessDate: dateRange } : {}),
+      ...baseFilter,
       status: { in: completedSaleStatuses },
+    }
+
+    const cancelledWhere = {
+      ...baseFilter,
+      status: 'cancelled',
     }
 
     const [orders, stats, cancelledCount] = await Promise.all([
@@ -1036,10 +1093,7 @@ export const getOrdersReport = async (req, res) => {
         },
       }),
       prisma.order.count({
-        where: {
-          ...(dateRange ? { businessDate: dateRange } : {}),
-          status: 'cancelled',
-        },
+        where: cancelledWhere,
       }),
     ])
 

@@ -18,6 +18,7 @@ import {
   Percent,
   Trophy,
   Award,
+  Clock,
 } from "lucide-react";
 import {
   AreaChart,
@@ -33,7 +34,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { reportApi } from "@/lib/api/restaurant/reportApi";
+import { reportApi, ReportSession } from "@/lib/api/restaurant/reportApi";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -124,25 +125,38 @@ interface OrdersReportData {
 }
 
 type PresetType = "all" | "today" | "week" | "month" | "last30" | "custom";
+type FilterMode = "date" | "shift";
 
 export default function OrdersReportPage() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<OrdersReportData | null>(null);
   const [weeklyData, setWeeklyData] = useState(EMPTY_WEEKLY);
-  
+
+  // Filter mode: date range vs shift session
+  const [filterMode, setFilterMode] = useState<FilterMode>("date");
+  const [sessions, setSessions] = useState<ReportSession[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
   // Table state
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [pageSize, setPageSize] = useState<number>(10);
   const [currentPage, setCurrentPage] = useState<number>(1);
 
-  // Date filters with preset support (defaults to 'all' so it syncs with Dashboard on load)
+  // Date filters with preset support
   const [preset, setPreset] = useState<PresetType>("all");
-  const [dateRange, setDateRange] = useState({
-    startDate: "",
-    endDate: "",
-  });
+  const [dateRange, setDateRange] = useState({ startDate: "", endDate: "" });
   const { showToast } = useToast();
+
+  // Load sessions list once
+  useEffect(() => {
+    setSessionsLoading(true);
+    reportApi.getSessionsList()
+      .then((res) => { if (res.success) setSessions(res.data); })
+      .catch(() => {})
+      .finally(() => setSessionsLoading(false));
+  }, []);
 
   const handleSelectPreset = (p: PresetType) => {
     setPreset(p);
@@ -157,32 +171,27 @@ export default function OrdersReportPage() {
       const diff = today.getDate() - day + (day === 0 ? -6 : 1);
       const monday = new Date(today);
       monday.setDate(diff);
-      setDateRange({
-        startDate: formatLocalKey(monday),
-        endDate: todayStr,
-      });
+      setDateRange({ startDate: formatLocalKey(monday), endDate: todayStr });
     } else if (p === "month") {
       const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-      setDateRange({
-        startDate: formatLocalKey(firstDay),
-        endDate: todayStr,
-      });
+      setDateRange({ startDate: formatLocalKey(firstDay), endDate: todayStr });
     } else if (p === "last30") {
       const d = new Date(today);
       d.setDate(d.getDate() - 30);
-      setDateRange({
-        startDate: formatLocalKey(d),
-        endDate: todayStr,
-      });
+      setDateRange({ startDate: formatLocalKey(d), endDate: todayStr });
     }
   };
 
   const fetchReport = useCallback(async () => {
     try {
       setLoading(true);
-      const queryParams: { startDate?: string; endDate?: string } = {};
-      if (dateRange.startDate) queryParams.startDate = dateRange.startDate;
-      if (dateRange.endDate) queryParams.endDate = dateRange.endDate;
+      let queryParams: { startDate?: string; endDate?: string; sessionId?: number } = {};
+      if (filterMode === "shift" && selectedSessionId) {
+        queryParams.sessionId = selectedSessionId;
+      } else {
+        if (dateRange.startDate) queryParams.startDate = dateRange.startDate;
+        if (dateRange.endDate) queryParams.endDate = dateRange.endDate;
+      }
 
       const [ordersRes, weeklyRes] = await Promise.all([
         reportApi.getOrdersReport(queryParams),
@@ -205,7 +214,7 @@ export default function OrdersReportPage() {
     } finally {
       setLoading(false);
     }
-  }, [dateRange.endDate, dateRange.startDate, showToast]);
+  }, [filterMode, selectedSessionId, dateRange.endDate, dateRange.startDate, showToast]);
 
   useEffect(() => {
     fetchReport();
@@ -535,63 +544,116 @@ export default function OrdersReportPage() {
         <h1 className={pageHeaderTitleClass}>Orders & Sales Report</h1>
       </div>
       <div className="px-4">
-        <div className="flex flex-wrap items-center justify-end gap-2 trezo-card p-2 w-fit ml-auto">
-          {/* Preset Buttons */}
-          <div className="flex flex-wrap items-center gap-1 border-r border-border pr-2">
-            {[
-              { id: "all", label: "All Time" },
-              { id: "today", label: "Today" },
-              { id: "week", label: "This Week" },
-              { id: "month", label: "This Month" },
-              { id: "last30", label: "Last 30 Days" },
-            ].map((btn) => (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => handleSelectPreset(btn.id as PresetType)}
-                className={cn(
-                  "px-2.5 py-1 rounded-md text-xs font-semibold transition-all",
-                  preset === btn.id
-                    ? "bg-primary text-white shadow-sm"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                )}
-              >
-                {btn.label}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Filter Mode Toggle */}
+          <div className="flex items-center gap-1 bg-muted/40 border border-border rounded-lg p-1">
+            <button
+              type="button"
+              onClick={() => setFilterMode("date")}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all",
+                filterMode === "date"
+                  ? "bg-white dark:bg-zinc-800 text-primary shadow-sm border border-border"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Calendar className="size-3.5" />
+              By Date
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode("shift")}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all",
+                filterMode === "shift"
+                  ? "bg-white dark:bg-zinc-800 text-primary shadow-sm border border-border"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Clock className="size-3.5" />
+              By Shift
+            </button>
           </div>
 
-          <div className="flex items-center gap-2 px-2">
-            <Calendar className="size-3.5 text-muted-foreground" />
-            <input
-              type="date"
-              value={dateRange.startDate}
-              onChange={(e) => {
-                setPreset("custom");
-                setDateRange((prev) => ({ ...prev, startDate: e.target.value }));
-              }}
-              className="text-xs font-semibold bg-transparent outline-none border-none cursor-pointer text-foreground"
-            />
-            <span className="text-muted-foreground">to</span>
-            <input
-              type="date"
-              value={dateRange.endDate}
-              onChange={(e) => {
-                setPreset("custom");
-                setDateRange((prev) => ({ ...prev, endDate: e.target.value }));
-              }}
-              className="text-xs font-semibold bg-transparent outline-none border-none cursor-pointer text-foreground"
-            />
+          {/* Filter Controls */}
+          <div className="flex flex-wrap items-center gap-2 trezo-card p-2 flex-1 justify-end">
+            {filterMode === "date" ? (
+              <>
+                {/* Preset Buttons */}
+                <div className="flex flex-wrap items-center gap-1 border-r border-border pr-2">
+                  {[
+                    { id: "all", label: "All Time" },
+                    { id: "today", label: "Today" },
+                    { id: "week", label: "This Week" },
+                    { id: "month", label: "This Month" },
+                    { id: "last30", label: "Last 30 Days" },
+                  ].map((btn) => (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      onClick={() => handleSelectPreset(btn.id as PresetType)}
+                      className={cn(
+                        "px-2.5 py-1 rounded-md text-xs font-semibold transition-all",
+                        preset === btn.id
+                          ? "bg-primary text-white shadow-sm"
+                          : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                      )}
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 px-2">
+                  <Calendar className="size-3.5 text-muted-foreground" />
+                  <input
+                    type="date"
+                    value={dateRange.startDate}
+                    onChange={(e) => { setPreset("custom"); setDateRange((prev) => ({ ...prev, startDate: e.target.value })); }}
+                    className="text-xs font-semibold bg-transparent outline-none border-none cursor-pointer text-foreground"
+                  />
+                  <span className="text-muted-foreground">to</span>
+                  <input
+                    type="date"
+                    value={dateRange.endDate}
+                    onChange={(e) => { setPreset("custom"); setDateRange((prev) => ({ ...prev, endDate: e.target.value })); }}
+                    className="text-xs font-semibold bg-transparent outline-none border-none cursor-pointer text-foreground"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 px-2">
+                <Clock className="size-3.5 text-muted-foreground shrink-0" />
+                <select
+                  value={selectedSessionId ?? ""}
+                  onChange={(e) => setSelectedSessionId(e.target.value ? Number(e.target.value) : null)}
+                  disabled={sessionsLoading}
+                  className="text-xs font-semibold bg-transparent outline-none border border-border rounded-md px-2 py-1 text-foreground cursor-pointer min-w-[240px]"
+                >
+                  <option value="">— Select a shift session —</option>
+                  {sessions.map((s) => {
+                    const dateStr = new Date(s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
+                    const startStr = new Date(s.startTime).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Mogadishu" });
+                    const badge = s.status === "OPEN" ? "🟢" : "⚫";
+                    const opener = s.openedBy?.fullName || s.openedBy?.username || "";
+                    return (
+                      <option key={s.id} value={s.id}>
+                        {badge} {dateStr} · {startStr}{opener ? ` · ${opener}` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            )}
+            <Button
+              type="button"
+              onClick={fetchReport}
+              disabled={loading || (filterMode === "shift" && !selectedSessionId)}
+              className="bg-primary !text-white hover:bg-primary/90 h-9 px-4 rounded-lg text-xs font-bold gap-1.5"
+            >
+              <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+              {loading ? "Loading..." : "Apply"}
+            </Button>
           </div>
-          <Button
-            type="button"
-            onClick={fetchReport}
-            disabled={loading}
-            className="bg-primary !text-white hover:bg-primary/90 h-9 px-4 rounded-lg text-xs font-bold gap-1.5"
-          >
-            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
-            {loading ? "Updating..." : "Apply"}
-          </Button>
         </div>
       </div>
       </div>

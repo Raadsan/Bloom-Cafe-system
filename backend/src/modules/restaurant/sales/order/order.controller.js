@@ -750,6 +750,7 @@ import { buildOrderItemsPayload } from '../../../../utils/compositeMenuHelper.js
 import { upsertCustomerByPhone } from '../../../shared/customers/customer.service.js'
 import { processCompletedPOSOrderSafely } from '../../../accounting/services/posOrderAccounting.service.js'
 import { businessWindow, resolveBusinessDate } from '../../../../utils/businessDay.js'
+import { getActiveSession } from '../../../../utils/sessionHelper.js'
 
 let orderItemNoteColumnReady = false
 
@@ -812,8 +813,8 @@ const orderListInflight = new Map()
 const ORDER_LIST_TTL_MS = 90 * 1000
 
 function orderListCacheKey(req) {
-  const { status, onlyMine, readyPickup, waiterHistory, posQueue, kitchenQueue, includeServed, startDate, endDate, limit } = req.query
-  return `${req.user?.id || 0}:${status || ''}:${onlyMine || ''}:${readyPickup || ''}:${waiterHistory || ''}:${posQueue || ''}:${kitchenQueue || ''}:${includeServed || ''}:${startDate || ''}:${endDate || ''}:${limit || ''}`
+  const { status, onlyMine, readyPickup, waiterHistory, posQueue, kitchenQueue, includeServed, startDate, endDate, limit, sessionId } = req.query
+  return `${req.user?.id || 0}:${status || ''}:${onlyMine || ''}:${readyPickup || ''}:${waiterHistory || ''}:${posQueue || ''}:${kitchenQueue || ''}:${includeServed || ''}:${startDate || ''}:${endDate || ''}:${limit || ''}:${sessionId || ''}`
 }
 
 function parseOrderLimit(req, fallback = 80) {
@@ -894,10 +895,24 @@ export const createOrder = async (req, res) => {
     const parsedDiscountValue = Math.max(0, Number(discountValue) || 0)
     const orderTotal = Math.max(0, subTotal + taxAmount - discountAmount)
     const createdAt = req.body.createdAt ? new Date(req.body.createdAt) : new Date()
-    const businessDate = await resolveBusinessDate(createdAt)
+
+    const isPosOrStaff = (req.body.source || 'pos') !== 'mobile'
+    const activeSession = await getActiveSession(createdAt)
+
+    if (!activeSession && isPosOrStaff) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ma jiro Session furan. Waa inaad marka hore session furtaa si aad dalab u qaaddo!',
+        code: 'NO_ACTIVE_SESSION',
+      })
+    }
+
+    const businessDate = activeSession ? activeSession.sessionDate : await resolveBusinessDate(createdAt)
+    const sessionId = activeSession?.id || null
 
     const order = await prisma.order.create({
       data: {
+        sessionId,
         orderType: type || 'dine-in',
         tableId: tableId ? Number(tableId) : null,
         addressId: addressId ? Number(addressId) : null,
@@ -1061,10 +1076,24 @@ export const createPosCheckout = async (req, res) => {
     }
 
     const paidCreatedAt = req.body.createdAt ? new Date(req.body.createdAt) : new Date()
-    const paidBusinessDate = await resolveBusinessDate(paidCreatedAt)
+
+    const isPosOrStaff = (req.body.source || 'pos') !== 'mobile'
+    const activeSession = await getActiveSession(paidCreatedAt)
+
+    if (!activeSession && isPosOrStaff) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ma jiro Session furan. Waa inaad marka hore session furtaa si aad dalab u qaaddo!',
+        code: 'NO_ACTIVE_SESSION',
+      })
+    }
+
+    const paidBusinessDate = activeSession ? activeSession.sessionDate : await resolveBusinessDate(paidCreatedAt)
+    const sessionId = activeSession?.id || null
 
     const order = await prisma.order.create({
       data: {
+        sessionId,
         orderType: type || 'dine-in',
         tableId: tableId ? Number(tableId) : null,
         addressId: addressId ? Number(addressId) : null,
@@ -1368,6 +1397,15 @@ const orderListInclude = {
   },
   address: true,
   ...orderUserInclude,
+  posSession: {
+    select: {
+      id: true,
+      sessionDate: true,
+      startTime: true,
+      endTime: true,
+      status: true,
+    },
+  },
   orderitem: {
     include: {
       menuitem: {
@@ -1398,6 +1436,15 @@ const orderListLightInclude = {
     select: { id: true, street: true, district: true, name: true, phone: true },
   },
   ...orderUserInclude,
+  posSession: {
+    select: {
+      id: true,
+      sessionDate: true,
+      startTime: true,
+      endTime: true,
+      status: true,
+    },
+  },
   orderitem: {
     include: {
       menuitem: {
@@ -1458,12 +1505,14 @@ export const getAllOrders = async (req, res) => {
       return res.json({ success: true, data: orders })
     }
 
-    const { status, onlyMine, readyPickup, startDate, endDate } = req.query
+    const { status, onlyMine, readyPickup, startDate, endDate, sessionId } = req.query
     const isWaiterHistory = req.query.waiterHistory === 'true'
 
     const where = {}
     if (status) where.status = status
-    if (startDate || endDate) {
+    if (sessionId) {
+      where.sessionId = Number(sessionId)
+    } else if (startDate || endDate) {
       const dateKey = /^\d{4}-\d{2}-\d{2}$/
       if ((!startDate || dateKey.test(startDate)) && (!endDate || dateKey.test(endDate))) {
         where.createdAt = businessWindow(startDate || endDate, endDate || startDate)

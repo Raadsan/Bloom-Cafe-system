@@ -101,6 +101,14 @@ export interface DailyReportOrder {
 export interface DailyReportData {
   reportType: string;
   date: string;
+  sessionId?: number | null;
+  session?: {
+    id: number;
+    sessionDate: string;
+    startTime: string;
+    endTime: string;
+    status: string;
+  } | null;
   summary: DailyReportSummary;
   itemsSold: DailyReportItemSold[];
   categoryBreakdown: DailyReportCategory[];
@@ -108,6 +116,15 @@ export interface DailyReportData {
   orderTypes: DailyReportOrderType[];
   hourlyBreakdown: DailyReportHourly[];
   orders: DailyReportOrder[];
+}
+
+export interface ReportSession {
+  id: number;
+  sessionDate: string;
+  startTime: string;
+  endTime: string;
+  status: 'OPEN' | 'CLOSED';
+  openedBy?: { fullName: string; username: string } | null;
 }
 
 let summaryMem: { data: unknown; at: number; queryKey: string } | null = null;
@@ -320,10 +337,15 @@ export const reportApi = {
     return res.data;
   },
 
-  getDailyReport: async (params?: string | { date?: string }): Promise<{ success: boolean; data: DailyReportData }> => {
-    const dateVal = typeof params === 'string' ? params : params?.date;
-    const query = dateVal ? `?date=${encodeURIComponent(dateVal)}` : '';
-    const res = await api.get(`/reports/daily${query}`);
+  getDailyReport: async (params?: string | { date?: string; sessionId?: number }): Promise<{ success: boolean; data: DailyReportData }> => {
+    if (typeof params === 'string') {
+      const res = await api.get(`/reports/daily?date=${encodeURIComponent(params)}`);
+      return res.data;
+    }
+    const query = new URLSearchParams();
+    if (params?.date) query.set('date', params.date);
+    if (params?.sessionId) query.set('sessionId', String(params.sessionId));
+    const res = await api.get(`/reports/daily?${query.toString()}`);
     return res.data;
   },
 
@@ -349,13 +371,19 @@ export const reportApi = {
     return res.data;
   },
 
-  getOrdersReport: async (params?: { startDate?: string; endDate?: string; tzOffset?: string }): Promise<any> => {
+  getOrdersReport: async (params?: { startDate?: string; endDate?: string; sessionId?: number; tzOffset?: string }): Promise<any> => {
     const query = new URLSearchParams();
     if (params?.startDate) query.set('startDate', params.startDate);
     if (params?.endDate) query.set('endDate', params.endDate);
+    if (params?.sessionId) query.set('sessionId', String(params.sessionId));
     const tz = params?.tzOffset ?? (typeof window !== 'undefined' ? new Date().getTimezoneOffset().toString() : '-180');
     query.set('tzOffset', tz);
     const res = await api.get(`/reports/orders?${query.toString()}`);
+    return res.data;
+  },
+
+  getSessionsList: async (): Promise<{ success: boolean; data: ReportSession[] }> => {
+    const res = await api.get('/reports/sessions-list');
     return res.data;
   },
 

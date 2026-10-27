@@ -35,7 +35,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { reportApi, DailyReportData, DailyReportItemSold } from "@/lib/api/restaurant/reportApi";
+import { reportApi, DailyReportData, DailyReportItemSold, ReportSession } from "@/lib/api/restaurant/reportApi";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -78,6 +78,8 @@ const PAYMENT_COLORS: Record<string, string> = {
   card: "#6d252e",
 };
 
+type DailyFilterMode = "date" | "shift";
+
 export default function DailyReportPage() {
   const { showToast } = useToast();
   const todayKey = useMemo(() => businessDateKey(new Date()), []);
@@ -93,10 +95,22 @@ export default function DailyReportPage() {
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [activeTab, setActiveTab] = useState<"items" | "orders">("items");
 
-  const fetchDailyReport = useCallback(async (dateToFetch?: string) => {
+  // Shift filter mode — PRIORITY is given to Shift/Session
+  const [filterMode, setFilterMode] = useState<DailyFilterMode>("shift");
+  const [sessions, setSessions] = useState<ReportSession[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+
+  const fetchDailyReport = useCallback(async (dateToFetch?: string, sessionIdToFetch?: number | null) => {
     setLoading(true);
     try {
-      const res = await reportApi.getDailyReport(dateToFetch || selectedDate);
+      let res;
+      const targetSessionId = sessionIdToFetch !== undefined ? sessionIdToFetch : selectedSessionId;
+      if (filterMode === "shift" && targetSessionId) {
+        res = await reportApi.getDailyReport({ sessionId: targetSessionId });
+      } else {
+        res = await reportApi.getDailyReport(dateToFetch || selectedDate);
+      }
       if (res?.success) {
         setData(res.data);
       } else {
@@ -108,11 +122,42 @@ export default function DailyReportPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedDate, showToast]);
+  }, [filterMode, selectedDate, selectedSessionId, showToast]);
+
+  // Load sessions list on mount and automatically load active/latest shift report
+  useEffect(() => {
+    setSessionsLoading(true);
+    reportApi.getSessionsList()
+      .then((res) => {
+        if (res.success && res.data && res.data.length > 0) {
+          setSessions(res.data);
+          // Prioritize OPEN shift if active, else latest shift
+          const active = res.data.find((s) => s.status === "OPEN") || res.data[0];
+          setSelectedSessionId(active.id);
+          fetchDailyReport(undefined, active.id);
+        } else {
+          // Fallback to today date if no sessions exist
+          fetchDailyReport(selectedDate);
+        }
+      })
+      .catch(() => {
+        fetchDailyReport(selectedDate);
+      })
+      .finally(() => setSessionsLoading(false));
+  }, []);
 
   useEffect(() => {
-    fetchDailyReport(selectedDate);
-  }, [selectedDate, fetchDailyReport]);
+    if (filterMode === "date") {
+      fetchDailyReport(selectedDate);
+    }
+  }, [selectedDate, filterMode]);
+
+  const handleSessionChange = (sessionId: number | null) => {
+    setSelectedSessionId(sessionId);
+    if (sessionId) {
+      fetchDailyReport(undefined, sessionId);
+    }
+  };
 
   const summary = data?.summary;
   const itemsSold = data?.itemsSold || [];
@@ -413,7 +458,14 @@ export default function DailyReportPage() {
       <div className={cn(pageHeaderWrapperClass, "flex-col lg:flex-row gap-4 items-start lg:items-center justify-between")}>
         <div>
           <h1 className={pageHeaderTitleClass}>
-            {selectedDate === todayKey
+            {filterMode === "shift" && data?.session
+              ? (() => {
+                  const s = data.session;
+                  const dateStr = new Date(s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
+                  const startStr = new Date(s.startTime).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Mogadishu" });
+                  return `Shift Report — ${dateStr} · ${startStr}`;
+                })()
+              : selectedDate === todayKey
               ? "Today's Daily Report"
               : selectedDate === yesterdayKey
               ? "Yesterday's Daily Report"
@@ -424,46 +476,130 @@ export default function DailyReportPage() {
           </p>
         </div>
 
-        {/* Action Buttons: Geeska midig (Right-aligned) */}
+        {/* Right side controls */}
         <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto lg:justify-end">
-          {/* Quick Date Switcher: Today / Yesterday */}
+
+          {/* Filter Mode Toggle — Priority to By Shift */}
           <div className="inline-flex rounded-xl p-1 bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/70 dark:border-zinc-700/60">
             <button
               type="button"
-              onClick={() => setSelectedDate(todayKey)}
+              onClick={() => {
+                setFilterMode("shift");
+                if (selectedSessionId) fetchDailyReport(undefined, selectedSessionId);
+              }}
               className={cn(
-                "px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
-                selectedDate === todayKey
+                "flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
+                filterMode === "shift"
                   ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
                   : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
               )}
             >
-              Today
+              <Clock className="size-3.5 text-primary" />
+              <span>By Shift</span>
+              <span className="text-[9px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-sm font-black uppercase">
+                Priority
+              </span>
             </button>
             <button
               type="button"
-              onClick={() => setSelectedDate(yesterdayKey)}
+              onClick={() => {
+                setFilterMode("date");
+                fetchDailyReport(selectedDate);
+              }}
               className={cn(
-                "px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
-                selectedDate === yesterdayKey
+                "flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
+                filterMode === "date"
                   ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
                   : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
               )}
             >
-              Yesterday
+              <Calendar className="size-3.5" />
+              <span>By Date</span>
+              <span className="text-[9px] text-zinc-400 font-medium">
+                (Optional)
+              </span>
             </button>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => fetchDailyReport(selectedDate)}
-            disabled={loading}
-            className="h-9 px-3 rounded-xl border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold text-xs"
-          >
-            <RefreshCw className={cn("size-3.5 mr-1.5", loading && "animate-spin")} />
-            Refresh
-          </Button>
+          {/* Date mode: quick shortcuts + custom date */}
+          {filterMode === "date" && (
+            <div className="inline-flex rounded-xl p-1 bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/70 dark:border-zinc-700/60">
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayKey)}
+                className={cn(
+                  "px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
+                  selectedDate === todayKey
+                    ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
+                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                )}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedDate(yesterdayKey)}
+                className={cn(
+                  "px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
+                  selectedDate === yesterdayKey
+                    ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
+                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                )}
+              >
+                Yesterday
+              </button>
+            </div>
+          )}
+
+          {/* Shift mode: session selector with instant auto-fetch */}
+          {filterMode === "shift" && (
+            <div className="flex items-center gap-2">
+              <Clock className="size-3.5 text-zinc-500 shrink-0" />
+              <select
+                value={selectedSessionId ?? ""}
+                onChange={(e) => handleSessionChange(e.target.value ? Number(e.target.value) : null)}
+                disabled={sessionsLoading}
+                className="text-xs font-semibold bg-white dark:bg-zinc-800 outline-none border border-zinc-200 dark:border-zinc-700 rounded-lg px-2.5 py-1.5 text-foreground cursor-pointer min-w-[240px] max-w-[320px] truncate"
+              >
+                <option value="">— Select a shift session —</option>
+                {sessions.map((s) => {
+                  const dateStr = new Date(s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
+                  const startStr = new Date(s.startTime).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Mogadishu" });
+                  const badge = s.status === "OPEN" ? "🟢 OPEN" : "Shift";
+                  const opener = s.openedBy?.fullName || s.openedBy?.username || "";
+                  return (
+                    <option key={s.id} value={s.id}>
+                      {badge} #{s.id} · {dateStr} ({startStr}){opener ? ` · ${opener}` : ""}
+                    </option>
+                  );
+                })}
+              </select>
+              <Button
+                size="sm"
+                onClick={() => {
+                  if (selectedSessionId) fetchDailyReport(undefined, selectedSessionId);
+                }}
+                disabled={loading || !selectedSessionId}
+                className="h-9 px-3 rounded-xl font-bold text-xs bg-primary text-white hover:bg-primary/90 shadow-sm cursor-pointer"
+              >
+                <RefreshCw className={cn("size-3.5 mr-1.5", loading && "animate-spin")} />
+                Refresh
+              </Button>
+            </div>
+          )}
+
+          {filterMode === "date" && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => fetchDailyReport(selectedDate)}
+              disabled={loading}
+              className="h-9 px-3 rounded-xl border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold text-xs"
+            >
+              <RefreshCw className={cn("size-3.5 mr-1.5", loading && "animate-spin")} />
+              Refresh
+            </Button>
+          )}
 
           <Button
             variant="outline"

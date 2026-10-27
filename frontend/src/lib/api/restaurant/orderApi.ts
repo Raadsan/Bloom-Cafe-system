@@ -29,6 +29,14 @@ export interface OrderCreator {
 export interface Order {
   id: number;
   tableId: number;
+  sessionId?: number | null;
+  posSession?: {
+    id: number;
+    sessionDate: string;
+    startTime: string;
+    endTime: string;
+    status: string;
+  } | null;
   status: OrderStatus;
   total: number;
   taxAmount: number;
@@ -95,6 +103,7 @@ export type GetAllOrdersParams = {
   includeServed?: boolean;
   startDate?: string;
   endDate?: string;
+  sessionId?: number;
   limit?: number;
 };
 

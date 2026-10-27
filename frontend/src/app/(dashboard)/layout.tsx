@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PermissionProvider } from "@/context/PermissionContext";
+import { PosSessionProvider } from "@/context/PosSessionContext";
 import { pageHeaderBarTitleClass } from "@/lib/dashboard-ui";
 import { cn } from "@/lib/utils";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
@@ -46,6 +47,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     if (pathname === "/dashboard") return "Dashboard";
     if (pathname === "/orders/create") return "Create Order";
     if (pathname.startsWith("/orders")) return "Orders";
+    if (pathname.startsWith("/sessions")) return "Shift Sessions";
     if (pathname.startsWith("/users")) return "Users";
     if (pathname.startsWith("/clients")) return "Clients";
     if (pathname.startsWith("/tables")) return "Tables";
@@ -351,5 +353,11 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <ProtectedRoute>{<DashboardLayoutContent>{children}</DashboardLayoutContent>}</ProtectedRoute>;
+  return (
+    <ProtectedRoute>
+      <PosSessionProvider>
+        <DashboardLayoutContent>{children}</DashboardLayoutContent>
+      </PosSessionProvider>
+    </ProtectedRoute>
+  );
 }

@@ -17,6 +17,7 @@ import receiptSettingsRoutes from './operations/receiptSettings/receiptSettings.
 import reportRoutes from './reporting/report/report.routes.js'
 import reviewRoutes from './engagement/review/review.routes.js'
 import stockMovementRoutes from './inventory/stockMovement/stockMovement.routes.js'
+import posSessionRoutes from './sales/posSession/posSession.routes.js'
 import tableRoutes from './operations/table/table.routes.js'
 import trackingRoutes from './operations/tracking/tracking.routes.js'
 import { getAll as getAllPaymentMethods } from '../accounting/configuration/paymentMethods/paymentMethod.controller.js'
@@ -37,6 +38,7 @@ router.use('/menu-items', menuItemRoutes)
 router.use('/notifications', notificationRoutes)
 router.use('/orders', orderRoutes)
 router.use('/payments', paymentRoutes)
+router.use('/pos-sessions', posSessionRoutes)
 router.use('/purchases', purchaseRoutes)
 router.use('/receipt-settings', receiptSettingsRoutes)
 router.use('/reports', reportRoutes)

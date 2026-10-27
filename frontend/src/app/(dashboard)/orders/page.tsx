@@ -61,10 +61,11 @@ import {
 } from "@/lib/dashboard-ui";
 import { cn } from "@/lib/utils";
 import { businessDateKey, dateFromBusinessKey, formatLocalKey } from "@/lib/businessDay";
-import { formatDateTime, formatDate, formatTimeAgo } from "@/lib/tz";
+import { formatDateTime, formatDate, formatTime, formatTimeAgo } from "@/lib/tz";
 import { isKitchenPendingStatus } from "@/lib/kitchen-order-utils";
 import KitchenOrdersView from "@/components/orders/KitchenOrdersView";
 import OrdersHistoryPanel from "@/components/orders/OrdersHistoryPanel";
+import { reportApi, ReportSession } from "@/lib/api/restaurant/reportApi";
 import { onDebouncedEvent, ORDERS_CHANGED, OrderSocketPayload } from "@/lib/live-updates";
 
 interface CartLine {
@@ -279,6 +280,10 @@ export default function AllOrdersPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [userRole, setUserRole] = useState("");
 
+  // Shift / Session filter state
+  const [sessions, setSessions] = useState<ReportSession[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+
   // modal state
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [isViewOpen, setIsViewOpen] = useState(false);
@@ -341,7 +346,14 @@ export default function AllOrdersPage() {
   const fetchOrders = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const data = await orderApi.getAllOrders({ limit: 200, ...orderRangeParams }, forceRefresh);
+      const params: any = { limit: 200 };
+      if (selectedSessionId) {
+        params.sessionId = selectedSessionId;
+      } else {
+        params.startDate = orderRangeParams.startDate;
+        params.endDate = orderRangeParams.endDate;
+      }
+      const data = await orderApi.getAllOrders(params, forceRefresh);
       setOrders(data || []);
     } catch (err) {
       console.error("Failed to fetch orders", err);
@@ -349,7 +361,7 @@ export default function AllOrdersPage() {
     } finally {
       setLoading(false);
     }
-  }, [orderRangeParams, showToast]);
+  }, [selectedSessionId, orderRangeParams, showToast]);
 
   const fetchHistoryOrders = useCallback(async (force = false) => {
     if (userRole !== "waiter") return;
@@ -419,6 +431,11 @@ export default function AllOrdersPage() {
     fetchMenuItems();
     fetchCategories();
     fetchCustomers();
+    reportApi.getSessionsList().then((res) => {
+      if (res && res.success && res.data) {
+        setSessions(res.data);
+      }
+    }).catch(() => {});
     receiptSettingsApi.getSettings().then(setReceiptSettings).catch(() => {});
     authApi.getMe().then(user => setUserRole(user.role?.toLowerCase() ?? ""));
 
@@ -1039,19 +1056,48 @@ export default function AllOrdersPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white p-2 shadow-sm xl:ml-auto">
-          <div className="flex items-center gap-1 rounded-lg bg-zinc-50 p-1 overflow-x-auto max-w-full">
-            {([['today', 'Today'], ['yesterday', 'Yesterday'], ['week', '1 Week'], ['last-month', 'Last Month'], ['custom', 'Custom']] as const).map(([value, label]) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => applyDatePreset(value)}
-                className={cn("h-8 px-3 rounded-md text-[11px] font-bold whitespace-nowrap transition-colors", datePreset === value ? "bg-primary text-white shadow-sm" : "text-zinc-500 hover:bg-white hover:text-primary")}
-              >
-                {label}
-              </button>
-            ))}
+          {/* Shift Filter Dropdown */}
+          <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-zinc-50 rounded-lg border border-zinc-200/80">
+            <Clock className="size-3.5 text-zinc-500 shrink-0" />
+            <span className="text-[11px] font-bold text-zinc-500 shrink-0">Shift:</span>
+            <select
+              value={selectedSessionId ?? ""}
+              onChange={(e) => {
+                const val = e.target.value ? Number(e.target.value) : null;
+                setSelectedSessionId(val);
+              }}
+              className="text-[11px] font-bold bg-transparent outline-none text-zinc-700 cursor-pointer min-w-[140px] max-w-[210px] truncate"
+              title="Filter orders by shift / session"
+            >
+              <option value="">Dhammaan (All Shifts)</option>
+              {sessions.map((s) => {
+                const dateStr = formatDate(s.sessionDate);
+                const startStr = formatTime(s.startTime);
+                const badge = s.status === "OPEN" ? "🟢 OPEN" : "Shift";
+                return (
+                  <option key={s.id} value={s.id}>
+                    {badge} #{s.id} · {dateStr} ({startStr})
+                  </option>
+                );
+              })}
+            </select>
           </div>
-          {datePreset === "custom" && (
+
+          {!selectedSessionId && (
+            <div className="flex items-center gap-1 rounded-lg bg-zinc-50 p-1 overflow-x-auto max-w-full">
+              {([['today', 'Today'], ['yesterday', 'Yesterday'], ['week', '1 Week'], ['last-month', 'Last Month'], ['custom', 'Custom']] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => applyDatePreset(value)}
+                  className={cn("h-8 px-3 rounded-md text-[11px] font-bold whitespace-nowrap transition-colors", datePreset === value ? "bg-primary text-white shadow-sm" : "text-zinc-500 hover:bg-white hover:text-primary")}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {!selectedSessionId && datePreset === "custom" && (
             <div className="flex flex-wrap items-center gap-2 px-2">
               <Calendar className="size-3.5 text-zinc-400" />
               <input aria-label="Start date" type="date" value={dateRange.startDate} max={dateRange.endDate} onChange={event => setDateRange(previous => ({ ...previous, startDate: event.target.value }))} className="bg-transparent text-xs font-semibold text-zinc-700 outline-none" />
@@ -1059,7 +1105,7 @@ export default function AllOrdersPage() {
               <input aria-label="End date" type="date" value={dateRange.endDate} min={dateRange.startDate} onChange={event => setDateRange(previous => ({ ...previous, endDate: event.target.value }))} className="bg-transparent text-xs font-semibold text-zinc-700 outline-none" />
             </div>
           )}
-          <Button type="button" onClick={() => { fetchOrders(true); if (viewTab === "history" && isWaiter) fetchHistoryOrders(true); }} disabled={loading || historyLoading} className="h-9 gap-1.5 rounded-lg bg-primary px-4 text-xs font-bold !text-white hover:bg-primary/90">
+          <Button type="button" onClick={() => { fetchOrders(true); if (viewTab === "history" && isWaiter) fetchHistoryOrders(true); }} disabled={loading || historyLoading} className="h-9 gap-1.5 rounded-lg bg-primary px-4 text-xs font-bold !text-white hover:bg-primary/90 cursor-pointer">
             <RefreshCw className={cn("size-3.5", (loading || historyLoading) && "animate-spin")} />
             Refresh
           </Button>
@@ -1075,6 +1121,9 @@ export default function AllOrdersPage() {
           onDelete={openDeleteModal}
           canDelete={canDeleteOrder}
           title={isWaiter ? "Pickup History" : "Past Orders"}
+          sessions={sessions}
+          selectedSessionId={selectedSessionId}
+          onSessionChange={setSelectedSessionId}
         />
       ) : (
       <div className="px-4 pt-0 pb-2">

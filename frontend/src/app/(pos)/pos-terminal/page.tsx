@@ -28,7 +28,10 @@ import {
   Store,
   Trash2,
   UtensilsCrossed,
+  AlertTriangle,
+  Lock,
 } from "lucide-react";
+import { usePosSession } from "@/context/PosSessionContext";
 import { Button } from "@/components/ui/button";
 import { categoryApi, Category } from "@/lib/api/restaurant/categoryApi";
 import { menuItemApi, MenuItem, menuSelectionKey, parseMenuAddons, parseMenuItemOptions, parseMenuVariations } from "@/lib/api/restaurant/menuItemApi";
@@ -220,6 +223,17 @@ export default function PosTerminalPage() {
   const [tables, setTables] = useState<Table[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [receiptSettings, setReceiptSettings] = useState<ReceiptSettings | null>(null);
+
+  const {
+    active: sessionActive,
+    loading: sessionLoading,
+  } = usePosSession();
+
+  // Sidebar visibility: hidden initially, opens when an item is clicked
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  // Popup alert state when an item/order is clicked with no active session
+  const [noSessionAlertOpen, setNoSessionAlertOpen] = useState(false);
 
   const [selectedCategory, setSelectedCategory] = useState<PosCategoryFilter>("All");
   const { query: searchQuery, setQuery: setSearchQuery } = usePosSearch();
@@ -656,6 +670,11 @@ export default function PosTerminalPage() {
     product: MenuItem,
     selection?: { size?: string; addons?: string[]; quantity?: number }
   ) => {
+    if (!sessionActive) {
+      setNoSessionAlertOpen(true);
+      return;
+    }
+    setIsSidebarOpen(true);
     if (!product.isAvailable) return;
     if (product.isComposite && product.components?.some(c => c.isAvailable === false)) {
       showToast("This combo has unavailable items", "error");
@@ -787,6 +806,11 @@ export default function PosTerminalPage() {
   const total = Math.max(0, subtotal + taxAmount - discountAmount);
 
   const openProduct = (product: MenuItem) => {
+    if (!sessionActive) {
+      setNoSessionAlertOpen(true);
+      return;
+    }
+    setIsSidebarOpen(true);
     if (!product.isAvailable) return;
     if (product.isComposite && product.components?.some(c => c.isAvailable === false)) {
       showToast("This combo has unavailable items", "error");
@@ -994,6 +1018,10 @@ export default function PosTerminalPage() {
   };
 
   const handleHoldOrder = async () => {
+    if (!sessionActive) {
+      setNoSessionAlertOpen(true);
+      return;
+    }
     if (cart.length === 0) return;
     setIsProcessing(true);
     const saved = await saveCurrentOrderAsHeld();
@@ -1146,6 +1174,7 @@ export default function PosTerminalPage() {
     applyHeldOrderMeta(order);
     setActiveHeldOrderId(order.id);
     setIsRecentOrdersOpen(false);
+    setIsSidebarOpen(true);
 
     try {
       await refreshHeldOrders(false);
@@ -1165,6 +1194,10 @@ export default function PosTerminalPage() {
     };
 
   const handleOpenPayment = () => {
+    if (!sessionActive) {
+      setNoSessionAlertOpen(true);
+      return;
+    }
     if (cart.length === 0) {
       showToast("Your cart is empty", "error");
       return;
@@ -1197,6 +1230,10 @@ export default function PosTerminalPage() {
   };
 
   const handleCheckout = async () => {
+    if (!sessionActive) {
+      setNoSessionAlertOpen(true);
+      return;
+    }
     if (cart.length === 0) {
       showToast("Your cart is empty", "error");
       return;
@@ -1271,10 +1308,13 @@ export default function PosTerminalPage() {
       closeCheckout(true);
       setIsReceiptOpen(true);
     } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message || "Payment failed. Please try again.";
-      showToast(message, "error");
+      const respData = (err as { response?: { data?: { message?: string; code?: string } } })?.response?.data;
+      if (respData?.code === "NO_ACTIVE_SESSION") {
+        setNoSessionAlertOpen(true);
+      } else {
+        const message = respData?.message || "Payment failed. Please try again.";
+        showToast(message, "error");
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -1286,6 +1326,10 @@ export default function PosTerminalPage() {
   };
 
   const handleNewOrder = async () => {
+    if (!sessionActive) {
+      setNoSessionAlertOpen(true);
+      return;
+    }
     const hadItems = cart.length > 0;
     if (hadItems) {
       setIsProcessing(true);
@@ -1394,10 +1438,34 @@ export default function PosTerminalPage() {
           <button
             type="button"
             onClick={handleNewOrder}
-            className="h-9 px-3.5 rounded-lg text-xs font-bold border-2 border-primary/20 bg-primary/5 text-primary hover:bg-primary/10 hover:border-primary/40 flex items-center gap-1.5 shadow-sm transition-all shrink-0"
+            className="h-9 px-3.5 rounded-lg text-xs font-bold border-2 border-primary/20 bg-primary/5 text-primary hover:bg-primary/10 hover:border-primary/40 flex items-center gap-1.5 shadow-sm transition-all shrink-0 cursor-pointer"
           >
             <Plus className="size-3.5" />
             New Order
+          </button>
+
+          {/* Point of Sale Sidebar Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsSidebarOpen(prev => !prev)}
+            className={cn(
+              "h-9 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 border shadow-xs cursor-pointer",
+              isSidebarOpen
+                ? "bg-primary text-white border-primary shadow-primary/20"
+                : "bg-white text-zinc-700 border-zinc-200 hover:border-primary/40 hover:text-primary"
+            )}
+            title={isSidebarOpen ? "Hide Point of Sale sidebar" : "Show Point of Sale sidebar"}
+          >
+            <ShoppingBag className="size-3.5" />
+            <span>Point of Sale</span>
+            {cart.length > 0 && (
+              <span className={cn(
+                "px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none",
+                isSidebarOpen ? "bg-white/25 text-white" : "bg-primary text-white"
+              )}>
+                {cart.reduce((sum, item) => sum + item.quantity, 0)}
+              </span>
+            )}
           </button>
         </div>
 
@@ -1505,7 +1573,10 @@ export default function PosTerminalPage() {
       </main>
 
       {/* ── ORDER SIDEBAR ── */}
-      <aside className="w-full max-w-[460px] shrink-0 bg-white border-l border-border flex flex-col shadow-[-10px_0_32px_rgba(91,16,23,0.07)]">
+      <aside className={cn(
+        "w-full max-w-[460px] shrink-0 bg-white border-l border-border flex flex-col shadow-[-10px_0_32px_rgba(91,16,23,0.07)] transition-all",
+        !isSidebarOpen && "hidden"
+      )}>
         <div className="px-5 py-4 border-b border-border/60 space-y-4 bg-zinc-50/50">
           {/* Header Row */}
           <div className="flex items-center justify-between">
@@ -1542,6 +1613,14 @@ export default function PosTerminalPage() {
                 title="Clear current transaction"
               >
                 <Eraser className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen(false)}
+                className="size-8 rounded-lg border border-border bg-white flex items-center justify-center hover:bg-muted text-muted-foreground hover:text-zinc-800 transition-all shadow-sm cursor-pointer"
+                title="Hide Point of Sale sidebar"
+              >
+                <X className="size-4" />
               </button>
             </div>
           </div>
@@ -1769,14 +1848,45 @@ export default function PosTerminalPage() {
               type="button"
               onClick={handleOpenPayment}
               disabled={cart.length === 0}
-              className={cn(btnCreatePage, "flex-1 h-10 rounded-md text-xs gap-1")}
+              className={cn(
+                btnCreatePage,
+                "flex-1 h-10 rounded-md text-xs gap-1",
+                !sessionActive && "bg-amber-600 hover:bg-amber-700"
+              )}
             >
-              Payment
-              <ChevronRight className="size-3.5" />
+              {!sessionActive ? (
+                <>
+                  <AlertTriangle className="size-3.5" />
+                  Open Session
+                </>
+              ) : (
+                <>
+                  Payment
+                  <ChevronRight className="size-3.5" />
+                </>
+              )}
             </Button>
           </div>
         </div>
       </aside>
+
+      {/* Floating button to view cart when sidebar is hidden */}
+      {!isSidebarOpen && cart.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setIsSidebarOpen(true)}
+          className="fixed bottom-5 right-5 z-40 bg-primary text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 hover:bg-primary/95 transition-all cursor-pointer border border-white/20 animate-in fade-in slide-in-from-bottom-3"
+        >
+          <div className="relative">
+            <ShoppingBag className="size-5" />
+            <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full text-[9px] font-black flex items-center justify-center bg-white text-primary">
+              {cart.reduce((s, i) => s + i.quantity, 0)}
+            </span>
+          </div>
+          <span className="font-bold text-sm">View Order</span>
+          <span className="font-black text-sm pl-2 border-l border-white/30">${total.toFixed(2)}</span>
+        </button>
+      )}
 
       <Dialog open={!!picker} onOpenChange={(open) => { if (!open) setPicker(null); }}>
         <DialogContent className={cn(
@@ -2658,6 +2768,64 @@ export default function PosTerminalPage() {
             >
               Save Customer
             </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+      {/* ── NO ACTIVE SESSION POPUP ALERT ── */}
+      <Dialog open={noSessionAlertOpen} onOpenChange={setNoSessionAlertOpen}>
+        <DialogContent className="sm:max-w-[420px] rounded-3xl p-0 overflow-hidden border border-zinc-200 shadow-2xl bg-white [&>button]:hidden">
+          <div className="relative p-6 pt-7 text-center flex flex-col items-center">
+            {/* Ambient Background Glow */}
+            <div className="absolute top-0 inset-x-0 h-32 bg-gradient-to-b from-amber-500/10 via-amber-500/5 to-transparent pointer-events-none" />
+
+            {/* Close 'X' Button */}
+            <button
+              type="button"
+              onClick={() => setNoSessionAlertOpen(false)}
+              className="absolute top-4 right-4 size-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-500 flex items-center justify-center transition-colors cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="size-4" />
+            </button>
+
+            {/* Lock / Alert Icon */}
+            <div className="relative size-16 rounded-2xl bg-amber-50 border border-amber-200/80 flex items-center justify-center text-amber-600 shadow-sm mb-4">
+              <Lock className="size-8" />
+              <span className="absolute -bottom-1 -right-1 size-5 rounded-full bg-rose-500 text-white flex items-center justify-center text-[10px] font-black border-2 border-white shadow-xs">
+                !
+              </span>
+            </div>
+
+            {/* Title & Description */}
+            <DialogHeader className="space-y-1.5 text-center">
+              <DialogTitle className="text-xl font-black text-zinc-900 tracking-tight">
+                No Active Session
+              </DialogTitle>
+              <DialogDescription className="text-sm text-zinc-500 leading-relaxed max-w-xs">
+                A shift session has not been created yet or has expired.
+              </DialogDescription>
+            </DialogHeader>
+
+            {/* Information Notice Box */}
+            <div className="mt-4 w-full bg-amber-50/80 border border-amber-200/90 rounded-2xl p-3.5 text-left flex items-start gap-3">
+              <div className="size-7 rounded-lg bg-amber-500/15 flex items-center justify-center text-amber-700 shrink-0 mt-0.5">
+                <AlertTriangle className="size-4" />
+              </div>
+              <div className="text-xs text-amber-950 leading-relaxed">
+                Please create or start a new shift session to begin taking orders.
+              </div>
+            </div>
+
+            {/* Dismiss Button */}
+            <div className="mt-6 w-full">
+              <Button
+                type="button"
+                onClick={() => setNoSessionAlertOpen(false)}
+                className="w-full h-11 rounded-xl bg-primary hover:bg-primary/90 text-white font-bold text-sm shadow-md shadow-primary/25 transition-all cursor-pointer"
+              >
+                OK
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

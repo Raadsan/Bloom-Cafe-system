@@ -2,8 +2,9 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { formatDate, formatTime, mogadishuDateKey } from "@/lib/tz";
-import { Eye, Search, Trash2 } from "lucide-react";
+import { Eye, Search, Trash2, Clock, Calendar } from "lucide-react";
 import { Order, OrderStatus } from "@/lib/api/restaurant/orderApi";
+import { ReportSession } from "@/lib/api/restaurant/reportApi";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -110,6 +111,9 @@ interface OrdersHistoryPanelProps {
   onDelete?: (order: Order) => void;
   canDelete?: boolean;
   title?: string;
+  sessions?: ReportSession[];
+  selectedSessionId?: number | null;
+  onSessionChange?: (sessionId: number | null) => void;
 }
 
 export default function OrdersHistoryPanel({
@@ -119,6 +123,9 @@ export default function OrdersHistoryPanel({
   onDelete,
   canDelete = false,
   title = "Past Orders",
+  sessions = [],
+  selectedSessionId = null,
+  onSessionChange,
 }: OrdersHistoryPanelProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -154,7 +161,7 @@ export default function OrdersHistoryPanel({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, statusFilter, typeFilter, pageSize]);
+  }, [search, statusFilter, typeFilter, pageSize, selectedSessionId]);
 
   return (
     <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden mx-4 mb-8">
@@ -175,6 +182,28 @@ export default function OrdersHistoryPanel({
               <option value={100}>100</option>
             </select>
           </div>
+
+          {/* Shift / Session filter dropdown */}
+          {sessions && sessions.length > 0 && (
+            <div className="flex items-center gap-2 text-[13px] text-zinc-400 font-normal shrink-0">
+              <span>Shift:</span>
+              <select
+                value={selectedSessionId ?? "all"}
+                onChange={(e) => {
+                  const val = e.target.value === "all" ? null : Number(e.target.value);
+                  if (onSessionChange) onSessionChange(val);
+                }}
+                className="w-48 h-[42px] px-3 border border-zinc-200 rounded-md outline-none focus:border-primary transition-colors bg-white cursor-pointer text-sm font-normal text-zinc-700 truncate"
+              >
+                <option value="all">Dhammaan Shift-yada (All)</option>
+                {sessions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.status === "OPEN" ? "🟢 OPEN" : "Shift"} #{s.id} · {formatDate(s.sessionDate)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Status filter */}
           <div className="flex items-center gap-2 text-[13px] text-zinc-400 font-normal shrink-0">
@@ -225,11 +254,18 @@ export default function OrdersHistoryPanel({
       </div>
 
       {/* ── Panel Title ───────────────────────────────────────── */}
-      <div className="px-8 py-3 border-b border-zinc-50 flex items-center gap-2">
-        <h2 className="text-base font-bold text-[#1e293b]">{title}</h2>
-        <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-xs font-semibold">
-          {filtered.length}
-        </span>
+      <div className="px-8 py-3 border-b border-zinc-50 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <h2 className="text-base font-bold text-[#1e293b]">{title}</h2>
+          <span className="px-2.5 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-xs font-semibold">
+            {filtered.length}
+          </span>
+        </div>
+        {selectedSessionId && (
+          <span className="text-xs font-bold text-primary bg-primary/10 px-2.5 py-1 rounded-full">
+            Filtering Shift #{selectedSessionId}
+          </span>
+        )}
       </div>
 
       {/* ── Table ────────────────────────────────────────────── */}
@@ -270,7 +306,7 @@ export default function OrdersHistoryPanel({
               ) : (
                 (() => {
                   const rows: React.ReactNode[] = [];
-                  let lastDayKey = "";
+                  let lastShiftKey = "";
 
                   paginated.forEach((order, idx) => {
                     const rowNo = (currentPage - 1) * pageSize + idx + 1;
@@ -278,23 +314,60 @@ export default function OrdersHistoryPanel({
                       order.orderitem?.reduce((s, i) => s + i.quantity, 0) || 0;
                     const { date, time, dayKey } = parseOrderDate(order);
 
-                    // ── Date separator — inserted whenever the day changes ──
-                    if (dayKey && dayKey !== lastDayKey) {
-                      lastDayKey = dayKey;
+                    // ── Shift Separator — Groups orders by Shift/Session ──
+                    const shiftKey = order.sessionId ? `shift-${order.sessionId}` : `legacy-${dayKey}`;
+
+                    if (shiftKey !== lastShiftKey) {
+                      lastShiftKey = shiftKey;
+                      const hasSession = Boolean(order.sessionId);
+                      const session = order.posSession;
+                      const sessionDateFormatted = session?.sessionDate ? formatDate(session.sessionDate) : date;
+                      const startTimeStr = session?.startTime ? formatTime(session.startTime) : "";
+                      const endTimeStr = session?.endTime ? formatTime(session.endTime) : "";
+                      const isOpen = session?.status === "OPEN";
+
                       rows.push(
                         <TableRow
-                          key={`sep-${dayKey}-${idx}`}
-                          className="bg-primary/5 border-y border-primary/10"
+                          key={`sep-${shiftKey}-${idx}`}
+                          className="bg-primary/5 dark:bg-primary/10 border-y border-primary/15"
                         >
-                          <TableCell colSpan={10} className="px-6 py-2">
-                            <div className="flex items-center gap-3">
-                              <div className="size-2 rounded-full bg-primary/50 shrink-0" />
-                              <span className="text-[11px] font-black uppercase tracking-[0.18em] text-primary/80">
-                                {dayLabel(dayKey)}
-                              </span>
-                              <div className="flex-1 h-px bg-primary/10" />
-                              <span className="text-[10px] font-semibold text-zinc-400">
-                                {date}
+                          <TableCell colSpan={10} className="px-6 py-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5 flex-wrap">
+                                {hasSession ? (
+                                  <>
+                                    <span className={cn(
+                                      "inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-black shadow-xs",
+                                      isOpen ? "bg-emerald-600 text-white" : "bg-primary text-white"
+                                    )}>
+                                      <span className={cn("size-2 rounded-full", isOpen ? "bg-white animate-pulse" : "bg-white/70")} />
+                                      Shift #{order.sessionId} {isOpen ? "· ACTIVE" : "· CLOSED"}
+                                    </span>
+                                    <span className="text-xs font-bold text-zinc-800 dark:text-zinc-200">
+                                      {sessionDateFormatted}
+                                    </span>
+                                    {startTimeStr && (
+                                      <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 bg-white dark:bg-zinc-800 px-2.5 py-0.5 rounded-md border border-zinc-200 dark:border-zinc-700">
+                                        Shift Window: {startTimeStr} — {isOpen ? "Active" : (endTimeStr || "Closed")}
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <>
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-zinc-200 text-zinc-700">
+                                      Legacy Orders (Dalabyadii Hore)
+                                    </span>
+                                    <span className="text-xs font-bold text-zinc-700">
+                                      {dayLabel(dayKey)}
+                                    </span>
+                                    <span className="text-[11px] text-zinc-400">
+                                      {date}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                              <span className="text-[11px] font-bold text-primary">
+                                {hasSession ? `Session #${order.sessionId} Orders` : "Older Orders"}
                               </span>
                             </div>
                           </TableCell>
@@ -309,7 +382,14 @@ export default function OrdersHistoryPanel({
                           <span className="text-[13px] font-bold text-primary">{rowNo}</span>
                         </TableCell>
                         <TableCell className={dashboardTableCellClass}>
-                          <span className="text-[13px] font-bold text-primary">#{order.id}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[13px] font-bold text-primary">#{order.id}</span>
+                            {order.sessionId && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary">
+                                Shift #{order.sessionId}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[12px] text-zinc-500 mt-0.5 truncate max-w-[160px]">
                             {getOrderTitle(order)}
                           </p>
@@ -366,7 +446,7 @@ export default function OrdersHistoryPanel({
                               size="sm"
                               onClick={() => onView(order)}
                               className={actionBtnView}
-                              title="View order"
+                              title="View order details"
                             >
                               <Eye className="size-4" />
                             </Button>
@@ -395,36 +475,34 @@ export default function OrdersHistoryPanel({
         </div>
       </div>
 
-      {/* ── Pagination footer ─────────────────────────────────── */}
-      <div className="py-2 px-8 flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs text-zinc-400 border-t border-zinc-100 bg-zinc-50/30">
-        <div>
-          {filtered.length === 0
-            ? "0 orders"
-            : `${Math.min(filtered.length, (currentPage - 1) * pageSize + 1)}–${Math.min(
-                filtered.length,
-                currentPage * pageSize
-              )} of ${filtered.length}`}
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
+      {/* ── Pagination Footer ─────────────────────────────────── */}
+      <div className="px-8 py-4 flex items-center justify-between border-t border-zinc-100 bg-white">
+        <p className="text-[13px] text-zinc-500 font-normal">
+          Showing {filtered.length === 0 ? 0 : (currentPage - 1) * pageSize + 1} to{" "}
+          {Math.min(currentPage * pageSize, filtered.length)} of {filtered.length} orders
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
             disabled={currentPage === 1}
-            className="px-2 py-1 border border-zinc-200 rounded-md hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            className="h-9 px-3 text-xs"
           >
-            &lt;
-          </button>
-          <div className="px-3 py-1 border border-zinc-200 rounded-md text-zinc-400">
-            {currentPage} of {totalPages}
-          </div>
-          <button
-            type="button"
+            Previous
+          </Button>
+          <span className="text-xs font-semibold px-2">
+            Page {currentPage} of {totalPages}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
             disabled={currentPage >= totalPages}
-            className="px-2 py-1 border border-zinc-200 rounded-md hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            className="h-9 px-3 text-xs"
           >
-            &gt;
-          </button>
+            Next
+          </Button>
         </div>
       </div>
     </div>

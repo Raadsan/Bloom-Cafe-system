@@ -21,6 +21,7 @@ import {
   ensurePurchasesMenuItem,
   ensureIngredientsMenuItem,
   ensureDailyReportMenuItem,
+  ensurePosSessionsMenuItem,
   warmAllMenusCache,
 } from './src/modules/restaurant/catalog/menu/menu.controller.js'
 import { initFirebase } from './src/utils/fcmService.js'
@@ -32,6 +33,7 @@ import { isDbAuthError, isDbUnreachableError } from './src/utils/dbErrors.js'
 import { ensureCustomerInvoiceDefaults } from './src/modules/accounting/receivables/customerInvoices/customerInvoice.controller.js'
 import { ensureWalletChartOfAccounts } from './src/modules/accounting/services/walletAccounts.service.js'
 import { backfillBusinessDates, ensureBusinessDayStorage } from './src/utils/businessDay.js'
+import { autoCloseExpiredSessions } from './src/utils/sessionHelper.js'
 
 
 const skipStartupWarmup =
@@ -68,6 +70,7 @@ async function runStartupWarmup() {
   await ensurePurchasesMenuItem()
   await ensureIngredientsMenuItem()
   await ensureDailyReportMenuItem()
+  await ensurePosSessionsMenuItem()
   await ensureCustomerInvoiceDefaults()
   await ensureWalletChartOfAccounts()
   await warmAllMenusCache()
@@ -105,6 +108,16 @@ server.listen(PORT, () => {
     }
 
     try {
+      await autoCloseExpiredSessions()
+      // Periodic check every 60 seconds for 4:00 AM auto-close
+      setInterval(() => {
+        autoCloseExpiredSessions().catch(err => console.error('[PosSession] Interval auto-close error:', err))
+      }, 60 * 1000)
+    } catch (err) {
+      console.warn('[PosSession] Startup session check skipped:', err?.message)
+    }
+
+    try {
       await backfillBusinessDates()
       await runStartupWarmup()
     } catch (err) {
@@ -127,3 +140,5 @@ process.once('SIGUSR2', async () => {
   await prisma.$disconnect().catch(() => { })
   process.kill(process.pid, 'SIGUSR2')
 })
+// Sessions menu updated
+

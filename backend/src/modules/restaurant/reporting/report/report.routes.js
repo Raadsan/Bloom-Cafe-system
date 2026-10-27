@@ -12,6 +12,7 @@ import {
   getWeeklyAnalytics,
   getOrdersReport,
   getClientsReport,
+  getSessionsList,
   clearReportCache
 } from './report.controller.js'
 import { protect, checkPermission } from '../../../../middlewares/authMiddleware.js'
@@ -31,5 +32,6 @@ router.get('/finance', protect, checkPermission('/report', 'canView'), getFinanc
 router.get('/weekly', protect, checkPermission('/report', 'canView'), getWeeklyAnalytics)
 router.get('/orders', protect, checkPermission('/report', 'canView'), getOrdersReport)
 router.get('/clients', protect, checkPermission('/report', 'canView'), getClientsReport)
+router.get('/sessions-list', protect, checkPermission('/report', 'canView'), getSessionsList)
 
 export default router
