@@ -454,16 +454,15 @@ export default function DailyReportPage() {
 
   return (
     <div className={cn(dashboardPageClass, "space-y-6 pb-12")} style={dashboardPageStyle}>
-      {/* Header and Controls */}
-      <div className={cn(pageHeaderWrapperClass, "flex-col lg:flex-row gap-4 items-start lg:items-center justify-between")}>
-        <div>
+      <div className="space-y-3">
+        <div className={cn(pageHeaderWrapperClass, "mb-0")}>
           <h1 className={pageHeaderTitleClass}>
             {filterMode === "shift" && data?.session
               ? (() => {
                   const s = data.session;
-                  const dateStr = new Date(s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
+                  const dateStr = new Date(s.startTime || s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
                   const startStr = new Date(s.startTime).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Mogadishu" });
-                  return `Shift Report — ${dateStr} · ${startStr}`;
+                  return `Shift Report — ${dateStr} (${startStr})`;
                 })()
               : selectedDate === todayKey
               ? "Today's Daily Report"
@@ -476,155 +475,135 @@ export default function DailyReportPage() {
           </p>
         </div>
 
-        {/* Right side controls */}
-        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto lg:justify-end">
-
-          {/* Filter Mode Toggle — Priority to By Shift */}
-          <div className="inline-flex rounded-xl p-1 bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/70 dark:border-zinc-700/60">
-            <button
-              type="button"
-              onClick={() => {
-                setFilterMode("shift");
-                if (selectedSessionId) fetchDailyReport(undefined, selectedSessionId);
-              }}
-              className={cn(
-                "flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
-                filterMode === "shift"
-                  ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
-              )}
-            >
-              <Clock className="size-3.5 text-primary" />
-              <span>By Shift</span>
-              <span className="text-[9px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-sm font-black uppercase">
-                Priority
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setFilterMode("date");
-                fetchDailyReport(selectedDate);
-              }}
-              className={cn(
-                "flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
-                filterMode === "date"
-                  ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
-                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
-              )}
-            >
-              <Calendar className="size-3.5" />
-              <span>By Date</span>
-              <span className="text-[9px] text-zinc-400 font-medium">
-                (Optional)
-              </span>
-            </button>
-          </div>
-
-          {/* Date mode: quick shortcuts + custom date */}
-          {filterMode === "date" && (
-            <div className="inline-flex rounded-xl p-1 bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200/70 dark:border-zinc-700/60">
+        <div className="px-4">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex items-center gap-1 bg-muted/40 border border-border rounded-lg p-1">
               <button
                 type="button"
-                onClick={() => setSelectedDate(todayKey)}
-                className={cn(
-                  "px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
-                  selectedDate === todayKey
-                    ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
-                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
-                )}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedDate(yesterdayKey)}
-                className={cn(
-                  "px-3 py-1.5 text-xs font-bold rounded-lg transition-all",
-                  selectedDate === yesterdayKey
-                    ? "bg-white dark:bg-zinc-900 text-primary shadow-xs"
-                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
-                )}
-              >
-                Yesterday
-              </button>
-            </div>
-          )}
-
-          {/* Shift mode: session selector with instant auto-fetch */}
-          {filterMode === "shift" && (
-            <div className="flex items-center gap-2">
-              <Clock className="size-3.5 text-zinc-500 shrink-0" />
-              <select
-                value={selectedSessionId ?? ""}
-                onChange={(e) => handleSessionChange(e.target.value ? Number(e.target.value) : null)}
-                disabled={sessionsLoading}
-                className="text-xs font-semibold bg-white dark:bg-zinc-800 outline-none border border-zinc-200 dark:border-zinc-700 rounded-lg px-2.5 py-1.5 text-foreground cursor-pointer min-w-[240px] max-w-[320px] truncate"
-              >
-                <option value="">— Select a shift session —</option>
-                {sessions.map((s) => {
-                  const dateStr = new Date(s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
-                  const startStr = new Date(s.startTime).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Mogadishu" });
-                  const badge = s.status === "OPEN" ? "🟢 OPEN" : "Shift";
-                  const opener = s.openedBy?.fullName || s.openedBy?.username || "";
-                  return (
-                    <option key={s.id} value={s.id}>
-                      {badge} #{s.id} · {dateStr} ({startStr}){opener ? ` · ${opener}` : ""}
-                    </option>
-                  );
-                })}
-              </select>
-              <Button
-                size="sm"
                 onClick={() => {
+                  setFilterMode("shift");
                   if (selectedSessionId) fetchDailyReport(undefined, selectedSessionId);
                 }}
-                disabled={loading || !selectedSessionId}
-                className="h-9 px-3 rounded-xl font-bold text-xs bg-primary text-white hover:bg-primary/90 shadow-sm cursor-pointer"
+                className={cn(
+                  "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all",
+                  filterMode === "shift"
+                    ? "bg-white dark:bg-zinc-800 text-primary shadow-sm border border-border"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
               >
-                <RefreshCw className={cn("size-3.5 mr-1.5", loading && "animate-spin")} />
+                <Clock className="size-3.5" />
+                By Shift
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterMode("date");
+                  fetchDailyReport(selectedDate);
+                }}
+                className={cn(
+                  "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all",
+                  filterMode === "date"
+                    ? "bg-white dark:bg-zinc-800 text-primary shadow-sm border border-border"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Calendar className="size-3.5" />
+                By Date
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 trezo-card p-2 w-fit">
+              {filterMode === "date" ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(todayKey)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-xs font-semibold transition-all",
+                      selectedDate === todayKey ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                    )}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(yesterdayKey)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-xs font-semibold transition-all",
+                      selectedDate === yesterdayKey ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                    )}
+                  >
+                    Yesterday
+                  </button>
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => setSelectedDate(e.target.value)}
+                    className="text-xs font-semibold bg-transparent outline-none border-none cursor-pointer text-foreground ml-1"
+                  />
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 px-1">
+                  <Clock className="size-3.5 text-muted-foreground shrink-0" />
+                  <select
+                    value={selectedSessionId ?? ""}
+                    onChange={(e) => handleSessionChange(e.target.value ? Number(e.target.value) : null)}
+                    disabled={sessionsLoading}
+                    className="text-xs font-semibold bg-transparent outline-none border border-border rounded-md px-2 py-1 text-foreground cursor-pointer w-[210px]"
+                  >
+                    <option value="">Select a shift</option>
+                    {sessions.map((s) => {
+                      const dateStr = new Date(s.startTime || s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
+                      const startStr = new Date(s.startTime).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Mogadishu" });
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {dateStr} ({startStr})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (filterMode === "shift" && selectedSessionId) fetchDailyReport(undefined, selectedSessionId);
+                  else fetchDailyReport(selectedDate);
+                }}
+                disabled={loading || (filterMode === "shift" && !selectedSessionId)}
+                className="bg-primary !text-white hover:bg-primary/90 h-9 px-4 rounded-lg text-xs font-bold gap-1.5"
+              >
+                <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
                 Refresh
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={exportToCSV}
+                disabled={activeTab === "items" ? !itemsSold.length : !orders.length}
+                className="h-9 px-3 rounded-lg text-xs font-semibold"
+              >
+                <Download className="size-3.5 mr-1.5" />
+                CSV
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handlePrint}
+                className="bg-primary !text-white hover:bg-primary/90 h-9 px-4 rounded-lg text-xs font-bold"
+              >
+                <Printer className="size-3.5 mr-1.5" />
+                Print
+              </Button>
             </div>
-          )}
-
-          {filterMode === "date" && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => fetchDailyReport(selectedDate)}
-              disabled={loading}
-              className="h-9 px-3 rounded-xl border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold text-xs"
-            >
-              <RefreshCw className={cn("size-3.5 mr-1.5", loading && "animate-spin")} />
-              Refresh
-            </Button>
-          )}
-
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={exportToCSV}
-            disabled={activeTab === "items" ? !itemsSold.length : !orders.length}
-            className="h-9 px-3 rounded-xl border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-semibold text-xs"
-          >
-            <Download className="size-3.5 mr-1.5" />
-            CSV Export
-          </Button>
-
-          <Button
-            size="sm"
-            onClick={handlePrint}
-            className="h-9 px-4 rounded-xl font-bold text-xs bg-primary text-white hover:bg-primary/90 shadow-sm"
-          >
-            <Printer className="size-3.5 mr-1.5" />
-            Print Report ({activeTab === "items" ? "Items Sold" : "Orders"})
-          </Button>
+          </div>
         </div>
       </div>
 
       {/* 4 Summary Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 px-4">
           {/* Revenue */}
           <div className="trezo-card p-5 flex flex-col justify-between group hover:border-primary/30 transition-all hover:shadow-md">
             <div className="flex items-start justify-between">
@@ -713,7 +692,7 @@ export default function DailyReportPage() {
         </div>
 
         {/* Visual Analytics Row */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 px-4">
           {/* Hourly Sales Trend */}
           <div className="lg:col-span-2 trezo-card p-6 flex flex-col justify-between">
             <div className="flex items-center justify-between mb-6">
@@ -858,7 +837,7 @@ export default function DailyReportPage() {
         </div>
 
         {/* Section Tabs */}
-        <div className="flex items-center gap-3 border-b border-zinc-200 dark:border-zinc-800 no-print">
+        <div className="flex items-center gap-3 border-b border-zinc-200 dark:border-zinc-800 no-print mx-4">
           <button
             type="button"
             onClick={() => setActiveTab("items")}
@@ -895,7 +874,7 @@ export default function DailyReportPage() {
 
         {/* TAB 1: Wixii La Gatay (All Items Sold Today) */}
         {activeTab === "items" && (
-          <div className="space-y-4">
+          <div className="space-y-4 px-4">
             {/* Filter & Search Bar */}
             <div className="flex flex-col sm:flex-row gap-3 items-center justify-between no-print">
               <div className="relative w-full sm:w-80">
@@ -1002,7 +981,7 @@ export default function DailyReportPage() {
 
         {/* TAB 2: Orders Timeline */}
         {activeTab === "orders" && (
-          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 shadow-sm overflow-hidden">
+          <div className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 shadow-sm overflow-hidden mx-4">
             <Table>
               <TableHeader className={dashboardTableHeaderClass}>
                 <TableRow className={dashboardTableHeadRowClass}>

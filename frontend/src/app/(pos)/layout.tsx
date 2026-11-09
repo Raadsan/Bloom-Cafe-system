@@ -11,18 +11,20 @@ import {
   Maximize,
   Printer,
   RotateCw,
-  ShoppingCart,
-  ChefHat,
-  History,
-  CircleDollarSign,
   X,
   Receipt,
   Calendar,
   Search,
   Lock,
-  AlertCircle,
   Clock,
   AlertTriangle,
+  LayoutDashboard,
+  ShoppingCart,
+  ClipboardList,
+  CreditCard,
+  ChefHat,
+  History,
+  CircleDollarSign,
 } from "lucide-react";
 import {
   Dialog,
@@ -38,10 +40,11 @@ import { ReceiptBody, ReceiptSnapshot } from "@/components/receipt/ReceiptBody";
 import { PermissionProvider } from "@/context/PermissionContext";
 import PosHeaderNotifications from "@/components/pos/PosHeaderNotifications";
 import { businessDateKey, syncServerTime, getServerNow } from "@/lib/businessDay";
-import { formatTime } from "@/lib/tz";
+import { formatDate, formatTime } from "@/lib/tz";
 import { PosSearchProvider } from "@/context/PosSearchContext";
 import { PosSessionProvider, usePosSession } from "@/context/PosSessionContext";
 import PosCloseSessionModal from "@/components/pos/PosCloseSessionModal";
+import PosSessionModal from "@/components/pos/PosSessionModal";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -58,7 +61,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 const NAV_ITEMS = [
+  { href: "/pos-dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/pos-terminal", label: "POS", icon: ShoppingCart },
+  { href: "/pos-orders", label: "Orders", icon: ClipboardList },
+  { href: "/pos-payments", label: "Payments", icon: CreditCard },
+  { href: "/pos-sessions", label: "Sessions", icon: Clock },
   { href: "/kitchen", label: "Kitchen", icon: ChefHat },
   { href: "/ready-orders", label: "History", icon: History },
   { href: "/my-sales", label: "Sales", icon: CircleDollarSign },
@@ -111,7 +118,12 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
     active: sessionActive,
     closeSessionModalOpen,
     setCloseSessionModalOpen,
+    openSessionModalOpen,
+    setOpenSessionModalOpen,
   } = usePosSession();
+
+  const isTerminalPage = pathname === "/pos-terminal" || pathname === "/kitchen";
+  const sessionDateLabel = currentSession?.sessionDate ? formatDate(currentSession.sessionDate) : "";
 
   const isAdminOrManager = useMemo(() => {
     const role = (user?.role || "").toLowerCase();
@@ -317,20 +329,14 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
     <PermissionProvider>
       <div className="flex flex-col h-screen bg-[#eef1f7] dark:bg-[#121212] font-sans overflow-hidden">
         {/* ── TOP HEADER ── */}
-        <header className="h-16 shrink-0 bg-white text-zinc-800 flex items-center px-4 gap-3 border-b border-zinc-200/80 shadow-sm z-50">
-          {/* Logo */}
+        <header className="relative h-16 shrink-0 bg-white text-zinc-800 flex items-center px-4 gap-3 border-b border-zinc-200/80 shadow-sm z-50">
           <Link href="/pos-terminal" className="flex items-center gap-2.5 shrink-0 hover:opacity-90 transition-opacity">
             <img src={brandLogo} alt={brandName} className="h-8 w-8 object-contain" />
             <span className="font-bold text-base text-zinc-800 hidden sm:block">{brandName}</span>
           </Link>
 
-          {/* Clock & Online badge */}
           <div className="flex items-center gap-2 ml-1">
             <span className="text-zinc-500 text-sm tabular-nums">{clock}</span>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-200">
-              <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Online
-            </span>
           </div>
 
           {/* Session Status & Shift Control */}
@@ -344,55 +350,51 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
                     : "bg-emerald-50 text-emerald-800 border-emerald-200"
                 )}>
                   <span className={cn("size-2 rounded-full animate-pulse", isShiftOverdue ? "bg-amber-500" : "bg-emerald-500")} />
-                  <span>Session #{currentSession.id}</span>
+                  <span>{sessionDateLabel}</span>
                   <span className={isShiftOverdue ? "text-amber-700 font-semibold" : "text-emerald-600/80 font-normal"}>
                     · {isShiftOverdue ? `Overdue by ${overdueMinutes}m (${formattedEndTime})` : `Closes at ${formattedEndTime}`}
                   </span>
                 </span>
-                {isAdminOrManager && (
-                  <button
-                    type="button"
-                    onClick={() => setCloseSessionModalOpen(true)}
-                    className="h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200 transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
-                    title="Close Active Shift Session (Admin Close)"
-                  >
-                    <Lock className="size-3 text-rose-600" />
-                    <span>Close Shift</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setCloseSessionModalOpen(true)}
+                  className="h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200 transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
+                  title="Close Active Shift Session"
+                >
+                  <Lock className="size-3 text-rose-600" />
+                  <span>Close Shift</span>
+                </button>
               </div>
             ) : (
-              <div
-                className="h-7 px-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold shadow-2xs flex items-center gap-1.5"
-                title="No active shift session available"
+              <button
+                type="button"
+                onClick={() => setOpenSessionModalOpen(true)}
+                className="h-7 px-2.5 rounded-lg bg-primary text-white text-[11px] font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer"
               >
-                <AlertCircle className="size-3.5 text-amber-600" />
-                <span>No Session Available</span>
-              </div>
+                Create Session
+              </button>
             )}
           </div>
 
-          {/* Spacer to center nav */}
           <div className="flex-1 min-w-0" />
 
-          {/* Centered Nav Links */}
-          <nav className="absolute left-1/2 -translate-x-1/2 flex items-center gap-3">
+          <nav className="absolute left-1/2 -translate-x-1/2 flex items-center gap-1">
             {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-              const isActive = pathname === href;
+              const isActive = pathname === href || pathname.startsWith(`${href}/`);
               const badge = href === "/pos-terminal" ? cartCount : href === "/kitchen" ? kitchenCount : 0;
               return (
                 <Link
                   key={href}
                   href={href}
                   className={cn(
-                    "relative flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold transition-all",
+                    "relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-bold transition-all",
                     isActive
                       ? "bg-primary text-white shadow-md shadow-primary/20"
                       : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                   )}
                 >
                   <Icon className="size-4 shrink-0" />
-                  <span className="hidden md:block">{label}</span>
+                  <span className="hidden lg:block">{label}</span>
                   {badge > 0 && (
                     <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center border-2 border-white shadow-sm">
                       {badge > 99 ? "99+" : badge}
@@ -403,7 +405,6 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          {/* Right spacer */}
           <div className="flex-1 min-w-0" />
 
           <PosHeaderNotifications />
@@ -494,7 +495,7 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* ── PAGE CONTENT ── */}
-        <main className="pos-scope flex-1 min-h-0 overflow-hidden">{children}</main>
+        <main className={cn("pos-scope flex-1 min-h-0", isTerminalPage ? "overflow-hidden" : "overflow-y-auto")}>{children}</main>
       </div>
 
       {/* ── RECENT ORDERS POPUP ── */}
@@ -756,6 +757,11 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
         `}} />
       )}
       {/* Shift Session Close Modal (Admin only) */}
+      <PosSessionModal
+        open={openSessionModalOpen}
+        onOpenChange={setOpenSessionModalOpen}
+        canDismiss={true}
+      />
       <PosCloseSessionModal
         open={closeSessionModalOpen}
         onOpenChange={setCloseSessionModalOpen}

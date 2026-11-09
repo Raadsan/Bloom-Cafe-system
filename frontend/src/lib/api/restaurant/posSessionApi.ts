@@ -10,6 +10,8 @@ export interface PosSession {
   closedById?: number | null;
   openingCash: number;
   closingCash?: number | null;
+  openingBalances?: Array<{ method: string; label: string; amount: number }>;
+  closingBalances?: Array<{ method: string; label: string; amount: number }>;
   totalSales: number;
   totalOrders: number;
   notes?: string | null;
@@ -52,12 +54,14 @@ export interface OpenSessionPayload {
   startTime?: string;
   endTime?: string;
   openingCash?: number;
+  openingBalances?: Array<{ method: string; label: string; amount: number }>;
   notes?: string;
 }
 
 export interface CloseSessionPayload {
   sessionId: number;
   closingCash?: number;
+  closingBalances?: Array<{ method: string; label: string; amount: number }>;
   notes?: string;
 }
 

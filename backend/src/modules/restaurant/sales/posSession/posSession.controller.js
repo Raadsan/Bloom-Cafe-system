@@ -25,7 +25,7 @@ function getPaymentMethodLabel(method) {
   const norm = normalizePaymentMethod(method)
   const labels = {
     cash: 'Cash',
-    evc_plus: 'EVC Plus',
+    evc_plus: 'Merchant',
     premier_wallet: 'Premier Wallet',
     edahab: 'eDahab',
     zaad: 'Zaad',
@@ -35,6 +35,200 @@ function getPaymentMethodLabel(method) {
     unpaid: 'Unpaid / Pending',
   }
   return labels[norm] || method
+}
+
+let sessionBalanceColumnsReady = false
+
+async function ensureSessionBalanceColumns() {
+  if (sessionBalanceColumnsReady) return
+  try {
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE `pos_session` ADD COLUMN `openingBalances` JSON NULL'
+    )
+  } catch (err) {
+    if (!String(err.message || '').includes('Duplicate column')) {
+      console.warn('[pos_session openingBalances]', err.message)
+    }
+  }
+  try {
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE `pos_session` ADD COLUMN `closingBalances` JSON NULL'
+    )
+  } catch (err) {
+    if (!String(err.message || '').includes('Duplicate column')) {
+      console.warn('[pos_session closingBalances]', err.message)
+    }
+  }
+  sessionBalanceColumnsReady = true
+}
+
+function parseJsonField(value) {
+  if (!value) return []
+  if (Array.isArray(value)) return value
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+function sanitizeBalances(input) {
+  if (!Array.isArray(input)) return []
+  return input
+    .map((row) => {
+      const method = String(row?.method || row?.code || '').trim().toLowerCase()
+      if (!method) return null
+      const label = String(row?.label || row?.name || method).trim() || method
+      const amount = Number(Number(row?.amount || 0).toFixed(2))
+      return {
+        method,
+        label,
+        amount: Number.isFinite(amount) ? Math.max(0, amount) : 0,
+      }
+    })
+    .filter(Boolean)
+}
+
+function cashAmountFromBalances(balances) {
+  const cash = (balances || []).find((row) => String(row.method).toLowerCase() === 'cash')
+  return Number(cash?.amount || 0)
+}
+
+async function saveSessionBalances(id, { openingBalances, closingBalances } = {}) {
+  await ensureSessionBalanceColumns()
+  if (openingBalances !== undefined) {
+    await prisma.$executeRawUnsafe(
+      'UPDATE `pos_session` SET `openingBalances` = ? WHERE `id` = ?',
+      JSON.stringify(openingBalances || []),
+      Number(id)
+    )
+  }
+  if (closingBalances !== undefined) {
+    await prisma.$executeRawUnsafe(
+      'UPDATE `pos_session` SET `closingBalances` = ? WHERE `id` = ?',
+      JSON.stringify(closingBalances || []),
+      Number(id)
+    )
+  }
+}
+
+async function attachSessionBalances(sessions) {
+  const list = Array.isArray(sessions) ? sessions : sessions ? [sessions] : []
+  if (!list.length) return sessions
+  await ensureSessionBalanceColumns()
+  const ids = list.map((s) => Number(s.id)).filter(Boolean)
+  if (!ids.length) return sessions
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT id, openingBalances, closingBalances FROM pos_session WHERE id IN (${ids.join(',')})`
+  )
+  const byId = new Map(
+    (rows || []).map((row) => [
+      Number(row.id),
+      {
+        openingBalances: parseJsonField(row.openingBalances),
+        closingBalances: parseJsonField(row.closingBalances),
+      },
+    ])
+  )
+  for (const session of list) {
+    const extra = byId.get(Number(session.id)) || { openingBalances: [], closingBalances: [] }
+    session.openingBalances = extra.openingBalances
+    session.closingBalances = extra.closingBalances
+  }
+  return sessions
+}
+
+async function settleOpenSession(session, { userId = null, closingCash, notes, closingBalances } = {}) {
+  const orders = await prisma.order.findMany({
+    where: {
+      sessionId: session.id,
+      status: { not: 'cancelled' },
+    },
+    include: { payment: true },
+  })
+
+  let totalSales = 0
+  let totalCash = 0
+  let totalElectronic = 0
+  let totalUnpaid = 0
+  const paymentBreakdown = {}
+  const methodsMap = {}
+
+  for (const ord of orders) {
+    const orderTotal = Number(ord.total || 0)
+    totalSales += orderTotal
+    const rawMethod = ord.payment?.method || (ord.paymentStatus === 'paid' ? 'cash' : 'unpaid')
+    const method = normalizePaymentMethod(rawMethod)
+    paymentBreakdown[method] = Number(((paymentBreakdown[method] || 0) + orderTotal).toFixed(2))
+
+    if (!methodsMap[method]) {
+      methodsMap[method] = {
+        method,
+        label: getPaymentMethodLabel(method),
+        amount: 0,
+        count: 0,
+      }
+    }
+    methodsMap[method].amount = Number((methodsMap[method].amount + orderTotal).toFixed(2))
+    methodsMap[method].count += 1
+
+    if (method === 'cash') totalCash += orderTotal
+    else if (method === 'unpaid') totalUnpaid += orderTotal
+    else totalElectronic += orderTotal
+  }
+
+  const totalOrders = orders.length
+  const countedBalances = sanitizeBalances(closingBalances)
+  const openingCash = Number(session.openingCash || 0)
+  const expectedClosingCash = Number((openingCash + totalCash).toFixed(2))
+  const countedCash = countedBalances.length ? cashAmountFromBalances(countedBalances) : null
+  const finalClosingCash =
+    closingCash !== undefined && closingCash !== null && closingCash !== ''
+      ? Number(closingCash)
+      : countedCash !== null
+        ? countedCash
+        : expectedClosingCash
+
+  const updated = await prisma.pos_session.update({
+    where: { id: session.id },
+    data: {
+      status: 'CLOSED',
+      closedById: userId || undefined,
+      closingCash: finalClosingCash,
+      totalSales: Number(totalSales.toFixed(2)),
+      totalOrders,
+      notes: notes ? (session.notes ? `${session.notes}\n${notes}` : notes) : session.notes,
+    },
+    include: {
+      openedBy: { select: { id: true, fullName: true, username: true } },
+      closedBy: { select: { id: true, fullName: true, username: true } },
+    },
+  })
+
+  if (countedBalances.length) {
+    await saveSessionBalances(updated.id, { closingBalances: countedBalances })
+    updated.closingBalances = countedBalances
+  }
+
+  return {
+    updated,
+    summary: {
+      totalOrders,
+      totalSales: Number(totalSales.toFixed(2)),
+      totalCash: Number(totalCash.toFixed(2)),
+      totalElectronic: Number(totalElectronic.toFixed(2)),
+      totalUnpaid: Number(totalUnpaid.toFixed(2)),
+      openingCash,
+      closingCash: updated.closingCash,
+      expectedCashInDrawer: expectedClosingCash,
+      paymentBreakdown,
+      paymentMethodsList: Object.values(methodsMap),
+    },
+  }
 }
 
 /**
@@ -107,6 +301,7 @@ export const getCurrentSession = async (req, res) => {
     const openingCash = Number(active.openingCash || 0)
     const expectedCashInDrawer = Number((openingCash + totalCash).toFixed(2))
     const paymentMethodsList = Object.values(methodsMap)
+    await attachSessionBalances(active)
 
     return res.status(200).json({
       success: true,
@@ -144,10 +339,9 @@ export const openSession = async (req, res) => {
   try {
     const existing = await getActiveSession()
     if (existing) {
-      return res.status(400).json({
-        success: false,
-        message: 'There is already an open session. Please close the current session before opening a new one.',
-        currentSessionId: existing.id,
+      await settleOpenSession(existing, {
+        userId: req.user?.id || null,
+        notes: `Closed automatically when session #${existing.id} was replaced by a new shift.`,
       })
     }
 
@@ -156,8 +350,13 @@ export const openSession = async (req, res) => {
       startTime: inputStartTime,
       endTime: inputEndTime,
       openingCash = 0,
+      openingBalances: inputOpeningBalances,
       notes,
     } = req.body
+    const openingBalances = sanitizeBalances(inputOpeningBalances)
+    const openingCashAmount = openingBalances.length
+      ? cashAmountFromBalances(openingBalances)
+      : Number(openingCash) || 0
 
     const sessionDateKey = inputDate || getMogadishuDateKey()
     const sessionDate = parseDateKeyToDate(sessionDateKey)
@@ -177,13 +376,18 @@ export const openSession = async (req, res) => {
         endTime,
         status: 'OPEN',
         openedById: req.user.id,
-        openingCash: Number(openingCash) || 0,
+        openingCash: openingCashAmount,
         notes: notes?.trim() || null,
       },
       include: {
         openedBy: { select: { id: true, fullName: true, username: true } },
       },
     })
+
+    if (openingBalances.length) {
+      await saveSessionBalances(session.id, { openingBalances })
+      session.openingBalances = openingBalances
+    }
 
     return res.status(201).json({
       success: true,
@@ -206,7 +410,7 @@ export const openSession = async (req, res) => {
  */
 export const closeSession = async (req, res) => {
   try {
-    const { sessionId, closingCash, notes } = req.body
+    const { sessionId, closingCash, notes, closingBalances } = req.body
 
     let session = null
     if (sessionId) {
@@ -224,94 +428,18 @@ export const closeSession = async (req, res) => {
       })
     }
 
-    // Aggregate orders belonging to this session
-    const orders = await prisma.order.findMany({
-      where: {
-        sessionId: session.id,
-        status: { not: 'cancelled' },
-      },
-      include: {
-        payment: true,
-      },
+    const { updated, summary } = await settleOpenSession(session, {
+      userId: req.user?.id || null,
+      closingCash,
+      notes,
+      closingBalances,
     })
-
-    let totalSales = 0
-    let totalCash = 0
-    let totalElectronic = 0
-    let totalUnpaid = 0
-    const paymentBreakdown = {}
-    const methodsMap = {}
-
-    for (const ord of orders) {
-      const orderTotal = Number(ord.total || 0)
-      totalSales += orderTotal
-      const rawMethod = ord.payment?.method || (ord.paymentStatus === 'paid' ? 'cash' : 'unpaid')
-      const method = normalizePaymentMethod(rawMethod)
-      paymentBreakdown[method] = Number(((paymentBreakdown[method] || 0) + orderTotal).toFixed(2))
-
-      if (!methodsMap[method]) {
-        methodsMap[method] = {
-          method,
-          label: getPaymentMethodLabel(method),
-          amount: 0,
-          count: 0,
-        }
-      }
-      methodsMap[method].amount = Number((methodsMap[method].amount + orderTotal).toFixed(2))
-      methodsMap[method].count += 1
-
-      if (method === 'cash') {
-        totalCash += orderTotal
-      } else if (method === 'unpaid') {
-        totalUnpaid += orderTotal
-      } else {
-        totalElectronic += orderTotal
-      }
-    }
-
-    const totalOrders = orders.length
-    const openingCash = Number(session.openingCash || 0)
-    const expectedClosingCash = Number((openingCash + totalCash).toFixed(2))
-
-    // If user left closing cash blank or empty, automatically reconcile with expected cash
-    const finalClosingCash = (closingCash !== undefined && closingCash !== null && closingCash !== '')
-      ? Number(closingCash)
-      : expectedClosingCash
-
-    const updated = await prisma.pos_session.update({
-      where: { id: session.id },
-      data: {
-        status: 'CLOSED',
-        closedById: req.user.id,
-        closingCash: finalClosingCash,
-        totalSales: Number(totalSales.toFixed(2)),
-        totalOrders,
-        notes: notes ? (session.notes ? `${session.notes}\n${notes}` : notes) : session.notes,
-      },
-      include: {
-        openedBy: { select: { id: true, fullName: true, username: true } },
-        closedBy: { select: { id: true, fullName: true, username: true } },
-      },
-    })
-
-    const paymentMethodsList = Object.values(methodsMap)
 
     return res.status(200).json({
       success: true,
       message: 'Session-ka si guul leh ayaa loo xiray',
       data: updated,
-      summary: {
-        totalOrders,
-        totalSales: Number(totalSales.toFixed(2)),
-        totalCash: Number(totalCash.toFixed(2)),
-        totalElectronic: Number(totalElectronic.toFixed(2)),
-        totalUnpaid: Number(totalUnpaid.toFixed(2)),
-        openingCash,
-        closingCash: updated.closingCash,
-        expectedCashInDrawer: expectedClosingCash,
-        paymentBreakdown,
-        paymentMethodsList,
-      },
+      summary,
     })
   } catch (error) {
     console.error('[closeSession error]:', error)
@@ -358,6 +486,8 @@ export const getAllSessions = async (req, res) => {
         },
       }),
     ])
+
+    await attachSessionBalances(sessions)
 
     return res.status(200).json({
       success: true,
@@ -417,6 +547,8 @@ export const getSessionById = async (req, res) => {
     if (!session) {
       return res.status(404).json({ success: false, message: 'Session not found' })
     }
+
+    await attachSessionBalances(session)
 
     // Compute comprehensive stats and payment breakdown for this session
     const totalOrders = session.orders ? session.orders.length : (session.totalOrders || 0)

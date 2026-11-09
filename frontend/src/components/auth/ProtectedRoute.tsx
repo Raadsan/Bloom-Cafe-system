@@ -7,7 +7,17 @@ import { menuApi, Menu } from "@/lib/api/restaurant/menuApi";
 import { isModuleAdmin, workspaceFromPath, workspaceHref, type WorkspaceKey } from "@/lib/workspaces";
 
 const ACCOUNT_ROUTES = new Set(["/profile", "/my-profile"]);
-const POS_ROUTES = new Set(["/pos-terminal", "/kitchen", "/ready-orders", "/my-sales", "/my-profile"]);
+const POS_ROUTES = new Set([
+  "/pos-terminal",
+  "/pos-dashboard",
+  "/pos-orders",
+  "/pos-payments",
+  "/pos-sessions",
+  "/kitchen",
+  "/ready-orders",
+  "/my-sales",
+  "/my-profile",
+]);
 
 function hasRouteAccess(menus: Menu[], pathname: string, workspace: WorkspaceKey) {
   let best: { length: number; canView: boolean } | null = null;

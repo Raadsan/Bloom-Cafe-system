@@ -820,7 +820,7 @@ function orderListCacheKey(req) {
 function parseOrderLimit(req, fallback = 80) {
   const parsed = parseInt(req.query.limit, 10)
   if (!Number.isFinite(parsed) || parsed < 1) return fallback
-  return Math.min(parsed, 200)
+  return Math.min(parsed, 2000)
 }
 
 export const clearOrderListCache = () => {
@@ -1621,7 +1621,19 @@ export const getAllOrders = async (req, res) => {
 export const getOrderById = async (req, res) => {
   const order = await prisma.order.findUnique({
     where: { id: Number(req.params.id) },
-    include: orderListInclude,
+    include: {
+      ...orderListInclude,
+      payment: {
+        select: {
+          method: true,
+          providerName: true,
+          amount: true,
+          status: true,
+          paidAt: true,
+          internalRef: true,
+        },
+      },
+    },
   })
 
   if (!order) return res.status(404).json({ success: false })

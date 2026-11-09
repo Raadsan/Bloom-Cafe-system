@@ -14,6 +14,14 @@ import { Clock, Calendar, DollarSign, Store, Loader2, AlignLeft } from "lucide-r
 import { usePosSession } from "@/context/PosSessionContext";
 import { businessDateKey, addBusinessDays, getServerNow } from "@/lib/businessDay";
 import { cn } from "@/lib/utils";
+import api from "@/lib/api/axios";
+
+const FALLBACK_OPENING_METHODS = [
+  { method: "cash", label: "Cash" },
+  { method: "evc_plus", label: "Merchant" },
+  { method: "edahab", label: "eDahab" },
+  { method: "premier_wallet", label: "Premier Wallet" },
+];
 
 interface PosSessionModalProps {
   open: boolean;
@@ -57,17 +65,30 @@ export default function PosSessionModal({
   const [sessionDate, setSessionDate] = useState(() => defaults?.sessionDate || businessDateKey());
   const [startTime, setStartTime] = useState<string>(() => cafeTimeNow());
   const [endTime, setEndTime] = useState<string>("04:00");
-  const [openingCash, setOpeningCash] = useState<string>("");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [paymentMethods, setPaymentMethods] = useState(FALLBACK_OPENING_METHODS);
+  const [openingAmounts, setOpeningAmounts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (open) {
       setSessionDate(defaults?.sessionDate || businessDateKey());
       setStartTime(cafeTimeNow());
       setEndTime("04:00");
-      setOpeningCash("");
       setNotes("");
+      setOpeningAmounts({});
+      api
+        .get("/payment-methods")
+        .then((res) => {
+          const rows = (res.data?.data || []).filter((m: any) => m.is_active !== false);
+          const mapped = rows.map((m: any) => ({
+            method: String(m.code || m.name || "").toLowerCase(),
+            label: String(m.name || m.code),
+          })).filter((m: { method: string }) => m.method);
+          const hasCash = mapped.some((m: { method: string }) => m.method === "cash");
+          setPaymentMethods(mapped.length ? (hasCash ? mapped : [{ method: "cash", label: "Cash" }, ...mapped]) : FALLBACK_OPENING_METHODS);
+        })
+        .catch(() => setPaymentMethods(FALLBACK_OPENING_METHODS));
     }
   }, [open, defaults]);
 
@@ -77,14 +98,20 @@ export default function PosSessionModal({
 
     setSubmitting(true);
     try {
-      const parsedCash = openingCash.trim() !== "" ? parseFloat(openingCash) : 0;
+      const openingBalances = paymentMethods.map((m) => ({
+        method: m.method,
+        label: m.label,
+        amount: Number(parseFloat(openingAmounts[m.method] || "0") || 0),
+      }));
+      const parsedCash = openingBalances.find((m) => m.method === "cash")?.amount || 0;
       const date = sessionDate || businessDateKey();
       const isEndNextDay = endTime <= startTime;
       const success = await openSession({
         sessionDate: date,
         startTime: timeToISO(date, startTime, false),
         endTime: timeToISO(date, endTime, isEndNextDay),
-        openingCash: isNaN(parsedCash) ? 0 : parsedCash,
+        openingCash: parsedCash,
+        openingBalances,
         notes: notes.trim() || undefined,
       });
 
@@ -105,7 +132,7 @@ export default function PosSessionModal({
       }}
     >
       <DialogContent
-        className="sm:max-w-[520px] max-h-[92vh] bg-white dark:bg-[#161616] border-none p-0 gap-0 overflow-hidden rounded-2xl shadow-xl flex flex-col"
+        className="sm:max-w-[760px] max-h-[92vh] bg-white dark:bg-[#161616] border-none p-0 gap-0 overflow-hidden rounded-2xl shadow-xl flex flex-col"
         onInteractOutside={(e) => {
           if (!canDismiss) e.preventDefault();
         }}
@@ -125,7 +152,7 @@ export default function PosSessionModal({
               </DialogTitle>
             </div>
             <DialogDescription className="text-zinc-500 dark:text-zinc-400 text-xs">
-              Configure your shift details and opening cash to start accepting orders.
+              Configure shift details and opening balances for every payment method.
             </DialogDescription>
           </DialogHeader>
         </div>
@@ -167,16 +194,7 @@ export default function PosSessionModal({
               <div className="space-y-1">
                 <label className={cn(formLabelClass, "flex items-center gap-1.5")}>
                   <Clock className="size-3.5 text-zinc-400" />
-                  <span>End Time</span>
-                  {endTime <= startTime ? (
-                    <span className="ml-auto text-[10px] text-amber-700 dark:text-amber-400 font-semibold bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-1.5 py-0.5 rounded">
-                      Maalinta Xigta (+1 Maalin)
-                    </span>
-                  ) : (
-                    <span className="ml-auto text-[10px] text-primary font-medium bg-primary/8 px-1.5 py-0.5 rounded">
-                      Auto 4:00 AM
-                    </span>
-                  )}
+                  End Time
                 </label>
                 <input
                   type="time"
@@ -187,30 +205,38 @@ export default function PosSessionModal({
               </div>
             </div>
 
-            {/* Opening Cash */}
-            <div className="space-y-1">
+            {/* Opening balances for every payment method */}
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className={cn(formLabelClass, "flex items-center gap-1.5")}>
                   <DollarSign className="size-3.5 text-zinc-400" />
-                  Starting Cash / Float
+                  Opening Balance
                 </label>
-                <span className="text-[10px] text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-full font-medium">
-                  Optional
-                </span>
+                <span className="text-[10px] text-zinc-400">Cash counted at the start of the shift</span>
               </div>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-zinc-400 pointer-events-none">
-                  $
-                </span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder="0.00"
-                  value={openingCash}
-                  onChange={(e) => setOpeningCash(e.target.value)}
-                  className={cn(formInputClass, "pl-7")}
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {paymentMethods.map((m) => (
+                  <div key={m.method} className="rounded-xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#161616] p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 truncate">{m.label}</span>
+                      <span className="text-[10px] text-zinc-400 shrink-0">USD</span>
+                    </div>
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400 pointer-events-none">$</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0.00"
+                        value={openingAmounts[m.method] ?? ""}
+                        onChange={(e) =>
+                          setOpeningAmounts((prev) => ({ ...prev, [m.method]: e.target.value }))
+                        }
+                        className={cn(formInputClass, "pl-7 h-10")}
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -235,6 +261,18 @@ export default function PosSessionModal({
 
           {/* Footer */}
           <DialogFooter className="shrink-0 m-0 px-6 py-4 bg-zinc-50/50 dark:bg-[#1a1a1a] border-t border-zinc-100 dark:border-[#2a2a2a] flex sm:justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setOpeningAmounts({});
+                setNotes("");
+              }}
+              disabled={submitting}
+              className="h-9 px-5 text-sm font-medium rounded-lg"
+            >
+              Reset
+            </Button>
             {canDismiss && (
               <Button
                 type="button"

@@ -53,6 +53,9 @@ export default function PosCloseSessionModal({
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [freshLiveStats, setFreshLiveStats] = useState<any>(null);
+  const [openingBalances, setOpeningBalances] = useState<Array<{ method: string; label: string; amount: number }>>([]);
+  const [closingAmounts, setClosingAmounts] = useState<Record<string, string>>({});
+  const [countsEdited, setCountsEdited] = useState(false);
 
   // Fetch the latest real-time stats directly from server whenever modal opens
   const fetchFreshData = useCallback(async () => {
@@ -60,8 +63,9 @@ export default function PosCloseSessionModal({
     setRefreshing(true);
     try {
       const res = await posSessionApi.getCurrentSession();
-      if (res && res.success && res.data?.liveStats) {
-        setFreshLiveStats(res.data.liveStats);
+      if (res && res.success && res.data) {
+        if (res.data.liveStats) setFreshLiveStats(res.data.liveStats);
+        setOpeningBalances(res.data.openingBalances || []);
       }
     } catch (err) {
       console.warn("Could not fetch fresh liveStats for close modal", err);
@@ -73,12 +77,15 @@ export default function PosCloseSessionModal({
   useEffect(() => {
     if (open) {
       setCashEdited(false);
+      setCountsEdited(false);
       setNotes("");
+      setClosingAmounts({});
+      setOpeningBalances(currentSession?.openingBalances || []);
       fetchFreshData();
     } else {
       setFreshLiveStats(null);
     }
-  }, [open, fetchFreshData]);
+  }, [open, fetchFreshData, currentSession?.openingBalances]);
 
   const liveStats = useMemo(() => {
     return freshLiveStats || currentSession?.liveStats || {
@@ -154,6 +161,33 @@ export default function PosCloseSessionModal({
     ];
   }, [liveStats, rawBreakdown]);
 
+  const closingMethodRows = useMemo(() => {
+    const map = new Map<string, { method: string; label: string; opening: number; sales: number; count: number }>();
+    const upsert = (method: string, label: string, extras?: { opening?: number; sales?: number; count?: number }) => {
+      const key = String(method || "").toLowerCase();
+      if (!key) return;
+      const current = map.get(key) || { method: key, label: label || key, opening: 0, sales: 0, count: 0 };
+      current.label = label || current.label;
+      current.opening += Number(extras?.opening || 0);
+      current.sales += Number(extras?.sales || 0);
+      current.count += Number(extras?.count || 0);
+      map.set(key, current);
+    };
+    openingBalances.forEach((row) => upsert(row.method, row.label, { opening: Number(row.amount || 0) }));
+    methodsList.forEach((row) => upsert(row.method, row.label, { sales: Number(row.amount || 0), count: Number(row.count || 0) }));
+    if (!map.has("cash")) upsert("cash", "Cash");
+    return Array.from(map.values());
+  }, [openingBalances, methodsList]);
+
+  useEffect(() => {
+    if (!open || countsEdited) return;
+    const next: Record<string, string> = {};
+    closingMethodRows.forEach((row) => {
+      next[row.method] = Number(row.opening + row.sales).toFixed(2);
+    });
+    setClosingAmounts(next);
+  }, [open, countsEdited, closingMethodRows]);
+
   const getMethodIcon = (method: string) => {
     const m = method.toLowerCase();
     if (m === "cash") return <Banknote className="size-4 text-emerald-600 dark:text-emerald-400" />;
@@ -172,10 +206,19 @@ export default function PosCloseSessionModal({
 
     setSubmitting(true);
     try {
-      const finalCash = !isNaN(parsedClosingCash) ? parsedClosingCash : expectedCashInDrawer;
+      const closingBalances = closingMethodRows.map((row) => ({
+        method: row.method,
+        label: row.label,
+        amount: Number(parseFloat(closingAmounts[row.method] || "0") || 0),
+      }));
+      const cashCounted = closingBalances.find((row) => row.method === "cash")?.amount;
+      const finalCash = cashCounted != null && !isNaN(cashCounted)
+        ? cashCounted
+        : (!isNaN(parsedClosingCash) ? parsedClosingCash : expectedCashInDrawer);
       const success = await closeSession({
         sessionId: currentSession.id,
         closingCash: finalCash,
+        closingBalances,
         notes: notes.trim() || undefined,
       });
 
@@ -191,7 +234,7 @@ export default function PosCloseSessionModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[540px] max-h-[92vh] overflow-y-auto p-0 gap-0 rounded-2xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#161616] shadow-xl">
+      <DialogContent className="sm:max-w-[760px] max-h-[92vh] overflow-y-auto p-0 gap-0 rounded-2xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#161616] shadow-xl">
         {/* Standard Modal Header matching PosSessionModal */}
         <div className="shrink-0 px-6 py-4 border-b border-zinc-100 dark:border-[#2a2a2a] bg-zinc-50/40 dark:bg-[#1a1a1a]">
           <DialogHeader className="space-y-0.5">
@@ -322,51 +365,54 @@ export default function PosCloseSessionModal({
               </span>
             </div>
 
-            {/* Counted closing cash with automatic prefill */}
-            <div className="pt-2 space-y-1.5">
+            <div className="pt-2 space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 flex items-center gap-1.5">
-                  <span>Counted Closing Cash:</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 font-medium">
-                    Auto-calculated
-                  </span>
+                <label className="text-xs font-semibold text-zinc-700 dark:text-zinc-300">
+                  Counted closing balances
                 </label>
-                <span className="text-[10px] text-zinc-400">Optional override</span>
+                <span className="text-[10px] text-zinc-400">Prefills opening + sales</span>
               </div>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400">
-                  $
-                </span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={closingCash}
-                  onChange={(e) => {
-                    setCashEdited(true);
-                    setClosingCash(e.target.value);
-                  }}
-                  placeholder={expectedCashInDrawer.toFixed(2)}
-                  className="w-full h-10 pl-7 pr-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-xs font-bold text-zinc-800 dark:text-zinc-100 outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition-all"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {closingMethodRows.map((row) => {
+                  const expected = Number(row.opening + row.sales);
+                  const counted = Number(parseFloat(closingAmounts[row.method] || "0") || 0);
+                  const diff = Number((counted - expected).toFixed(2));
+                  return (
+                    <div key={row.method} className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 truncate">{row.label}</span>
+                        <span className="text-[10px] text-zinc-400 shrink-0">USD</span>
+                      </div>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400">$</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={closingAmounts[row.method] ?? ""}
+                          onChange={(e) => {
+                            setCountsEdited(true);
+                            if (row.method === "cash") {
+                              setCashEdited(true);
+                              setClosingCash(e.target.value);
+                            }
+                            setClosingAmounts((prev) => ({ ...prev, [row.method]: e.target.value }));
+                          }}
+                          className="w-full h-9 pl-7 pr-3 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs font-bold text-zinc-800 dark:text-zinc-100 outline-none focus:border-primary"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                        <span>Expected ${expected.toFixed(2)}</span>
+                        {diff !== 0 && (
+                          <span className={diff > 0 ? "text-blue-600" : "text-rose-600"}>
+                            {diff > 0 ? "+" : "-"}${Math.abs(diff).toFixed(2)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-
-              {cashDifference !== 0 && (
-                <div
-                  className={`p-2 rounded-lg text-xs font-semibold flex items-center justify-between ${
-                    cashDifference > 0
-                      ? "bg-blue-50 text-blue-800 dark:bg-blue-950/30 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
-                      : "bg-rose-50 text-rose-800 dark:bg-rose-950/30 dark:text-rose-300 border border-rose-200 dark:border-rose-800"
-                  }`}
-                >
-                  <span>Cash Discrepancy:</span>
-                  <span>
-                    {cashDifference > 0
-                      ? `+$${cashDifference.toFixed(2)} (Over)`
-                      : `-$${Math.abs(cashDifference).toFixed(2)} (Short)`}
-                  </span>
-                </div>
-              )}
             </div>
           </div>
 

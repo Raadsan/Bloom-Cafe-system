@@ -292,8 +292,10 @@ model pos_session {
   status       String    @default("OPEN")
   openedById   Int
   closedById   Int?
-  openingCash  Float     @default(0)
-  closingCash  Float?
+  openingCash       Float     @default(0)
+  closingCash       Float?
+  openingBalances   Json?
+  closingBalances   Json?
   totalSales   Float     @default(0)
   totalOrders  Int       @default(0)
   notes        String?   @db.Text

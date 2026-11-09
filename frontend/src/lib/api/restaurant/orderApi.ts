@@ -55,6 +55,14 @@ export interface Order {
   source?: string;
   createdAt?: string;
   updatedAt?: string;
+  payment?: {
+    method?: string;
+    providerName?: string | null;
+    amount?: number;
+    status?: string;
+    paidAt?: string | null;
+    internalRef?: string | null;
+  } | null;
 }
 
 export interface CreateOrderPayload {

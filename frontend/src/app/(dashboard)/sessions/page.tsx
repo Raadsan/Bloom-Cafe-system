@@ -33,6 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from '@/components/ui/dialog';
 import {
   Table,
@@ -42,7 +43,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { formatDateTime, formatDate, formatTime } from '@/lib/tz';
+import { formatDateTime, formatDate, formatTime, nowInEAT } from '@/lib/tz';
 import { businessDateKey, getServerNow } from '@/lib/businessDay';
 import { cn } from '@/lib/utils';
 import {
@@ -126,6 +127,145 @@ export default function SessionsManagementPage() {
   }, [loadData]);
 
   // View details modal
+  const printSessionSummary = () => {
+    const session = (detailedSessionData || selectedSessionForDetails) as (PosSession & { orders?: any[] }) | null;
+    if (!session) return;
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      showToast('Pop-up blocked. Please allow pop-ups for this site.', 'error');
+      return;
+    }
+
+    const payments = session.liveStats?.paymentMethodsList || [];
+    const openingBalances = session.openingBalances || [];
+    const closingBalances = session.closingBalances || [];
+    const orders = session.orders || [];
+    const totalSales = Number(session.liveStats?.totalSales ?? session.totalSales ?? 0);
+    const totalOrders = Number(session.liveStats?.totalOrders ?? session.totalOrders ?? 0);
+    const cashExpected = Number(session.liveStats?.expectedCashInDrawer ?? 0);
+    const opening = Number(session.openingCash || 0);
+    const counted = session.closingCash == null ? null : Number(session.closingCash);
+    const variance = counted == null ? null : counted - cashExpected;
+
+    const methodKeys = Array.from(new Set([
+      ...openingBalances.map((m) => m.method),
+      ...payments.map((m) => m.method),
+      ...closingBalances.map((m) => m.method),
+    ]));
+    const methodRowsHtml = methodKeys.length
+      ? methodKeys.map((key) => {
+          const openRow = openingBalances.find((m) => m.method === key);
+          const saleRow = payments.find((m) => m.method === key);
+          const closeRow = closingBalances.find((m) => m.method === key);
+          const label = closeRow?.label || saleRow?.label || openRow?.label || key;
+          return `
+            <tr>
+              <td>${label}</td>
+              <td style="text-align:right;">$${Number(openRow?.amount || 0).toFixed(2)}</td>
+              <td style="text-align:right;">$${Number(saleRow?.amount || 0).toFixed(2)}</td>
+              <td style="text-align:right;">${closeRow ? '$' + Number(closeRow.amount).toFixed(2) : '—'}</td>
+            </tr>`;
+        }).join('')
+      : `<tr><td colspan="4">No payment method data</td></tr>`;
+    const paymentRows = payments.length
+      ? payments.map((m) => `
+          <tr>
+            <td>${m.label}</td>
+            <td style="text-align:right;">${m.count}</td>
+            <td style="text-align:right;">$${Number(m.amount).toFixed(2)}</td>
+          </tr>`).join('')
+      : `<tr><td colspan="3">No payments recorded</td></tr>`;
+
+    const orderRows = orders.length
+      ? orders.map((ord: any) => `
+          <tr>
+            <td>#${ord.id}</td>
+            <td>${ord.customerName || 'Guest'}</td>
+            <td>${ord.orderType || ord.type || '—'}</td>
+            <td>${ord.status || '—'}</td>
+            <td>${formatDateTime(ord.createdAt)}</td>
+            <td style="text-align:right;">$${Number(ord.total || 0).toFixed(2)}</td>
+          </tr>`).join('')
+      : `<tr><td colspan="6">No orders in this shift</td></tr>`;
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Shift Summary — ${formatDate(session.sessionDate)}</title>
+          <style>
+            @page { size: A4; margin: 18mm; }
+            body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12px; margin: 0; }
+            h1 { font-size: 18px; font-weight: 700; margin: 0 0 4px; }
+            h2 { font-size: 13px; font-weight: 700; margin: 18px 0 6px; }
+            p { margin: 2px 0; }
+            table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+            th, td { border: 1px solid #333; padding: 5px 7px; text-align: left; }
+            th { font-weight: 700; }
+            .row { margin: 3px 0; }
+            .row span { display: inline-block; min-width: 180px; }
+          </style>
+        </head>
+        <body>
+          <h1>Bloom Cafe — Shift Summary</h1>
+          <p>Session #${session.id} (${session.status})</p>
+          <p>Business date: ${formatDate(session.sessionDate)}</p>
+          <p>Printed: ${nowInEAT()} (EAT)</p>
+
+          <h2>Summary</h2>
+          <p class="row"><span>Total revenue</span> $${totalSales.toFixed(2)}</p>
+          <p class="row"><span>Total orders</span> ${totalOrders}</p>
+          <p class="row"><span>Opening float</span> $${opening.toFixed(2)}</p>
+          <p class="row"><span>Counted cash</span> ${counted == null ? '—' : '$' + counted.toFixed(2)}</p>
+          <p class="row"><span>Expected cash in drawer</span> $${cashExpected.toFixed(2)}</p>
+          <p class="row"><span>Cash variance</span> ${variance == null ? '—' : (variance >= 0 ? '+' : '') + '$' + variance.toFixed(2)}</p>
+          <p class="row"><span>Opened by</span> ${session.openedBy?.fullName || '—'}</p>
+          <p class="row"><span>Closed by</span> ${session.closedBy?.fullName || (session.status === 'OPEN' ? 'In progress' : 'System')}</p>
+          <p class="row"><span>Shift started</span> ${formatDateTime(session.startTime)}</p>
+          <p class="row"><span>Shift ended</span> ${session.status === 'OPEN' ? 'Open' : formatDateTime(session.endTime)}</p>
+          ${session.notes ? `<p class="row"><span>Notes</span> ${session.notes}</p>` : ''}
+
+          <h2>Payment methods</h2>
+          <table>
+            <thead><tr><th>Method</th><th style="text-align:right;">Opening</th><th style="text-align:right;">Sales</th><th style="text-align:right;">Counted</th></tr></thead>
+            <tbody>${methodRowsHtml}</tbody>
+          </table>
+
+          <h2>Sales by method</h2>
+          <table>
+            <thead><tr><th>Method</th><th style="text-align:right;">Orders</th><th style="text-align:right;">Amount</th></tr></thead>
+            <tbody>${paymentRows}</tbody>
+            <tfoot>
+              <tr>
+                <td>Total sales</td>
+                <td style="text-align:right;">${totalOrders}</td>
+                <td style="text-align:right;">$${totalSales.toFixed(2)}</td>
+              </tr>
+            </tfoot>
+          </table>
+
+          <h2>Shift orders</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Order #</th>
+                <th>Customer</th>
+                <th>Type</th>
+                <th>Status</th>
+                <th>Time</th>
+                <th style="text-align:right;">Total</th>
+              </tr>
+            </thead>
+            <tbody>${orderRows}</tbody>
+          </table>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => printWindow.print(), 250);
+  };
+
   const handleViewDetails = async (session: PosSession) => {
     setSelectedSessionForDetails(session);
     setSessionDetailsLoading(true);
@@ -245,13 +385,7 @@ export default function SessionsManagementPage() {
 
           {/* Add Session button - ALWAYS stays Add Session */}
           <Button
-            onClick={() => {
-              if (activeSessionExists) {
-                showToast(`Session #${currentSession?.id} is currently active. Close it first before opening a new one.`, "info");
-              } else {
-                setOpenModalOpen(true);
-              }
-            }}
+            onClick={() => setOpenModalOpen(true)}
             className={cn(btnCreatePage, "h-[42px]")}
           >
             <Plus className="size-4" />
@@ -464,12 +598,13 @@ export default function SessionsManagementPage() {
             <Table className="w-full">
               <TableHeader className={dashboardTableHeaderClass}>
                 <TableRow className={dashboardTableHeadRowClass}>
-                  <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Date & Shift Timing</TableHead>
+                  <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Shift Date</TableHead>
+                  <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Status</TableHead>
+                  <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Period Start</TableHead>
+                  <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Period End</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Opened By</TableHead>
-                  <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Closed By</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Total Sales</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Orders</TableHead>
-                  <TableHead className={cn(dashboardTableHeadClass, 'text-center')}>Status</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-right')}>Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -477,7 +612,7 @@ export default function SessionsManagementPage() {
                 {loading ? (
                   Array.from({ length: 5 }).map((_, i) => (
                     <TableRow key={i} className="h-14 animate-pulse">
-                      {[...Array(7)].map((_, j) => (
+                      {[...Array(8)].map((_, j) => (
                         <TableCell key={j} className="px-6 py-4">
                           <div className="h-4 bg-zinc-100 rounded w-full" />
                         </TableCell>
@@ -486,7 +621,7 @@ export default function SessionsManagementPage() {
                   ))
                 ) : paginatedSessions.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="px-6 py-12 text-center text-zinc-500">
+                    <TableCell colSpan={8} className="px-6 py-12 text-center text-zinc-500">
                       <Clock className="size-8 mx-auto mb-2 text-zinc-300" />
                       <p className="font-semibold text-zinc-700">No shift sessions found</p>
                       <p className="text-xs text-zinc-400 mt-0.5">Try adjusting your search or date filter.</p>
@@ -503,43 +638,32 @@ export default function SessionsManagementPage() {
                           isOpen && 'bg-emerald-50/20'
                         )}
                       >
-                        {/* Date & Shift Timing */}
                         <TableCell className={dashboardTableCellClass}>
                           <div className="font-semibold text-zinc-800">{formatDate(s.sessionDate)}</div>
-                          <div className="text-[11px] text-zinc-500 flex items-center gap-1 mt-0.5">
-                            <Clock className="size-3 text-emerald-600 shrink-0" />
-                            <span>{formatTime(s.startTime)}</span>
-                            <span>→</span>
-                            <span>{formatTime(s.endTime)}</span>
+                        </TableCell>
+                        <TableCell className={dashboardTableCellClass}>
+                          {isOpen ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                              <span className="size-1.5 rounded-full bg-white animate-pulse" />OPEN
+                            </span>
+                          ) : (
+                            <span className="inline-flex px-2 py-0.5 rounded-full bg-zinc-800 text-white text-[10px] font-bold">Closed</span>
+                          )}
+                        </TableCell>
+                        <TableCell className={dashboardTableCellClass}>
+                          <div className="font-medium text-zinc-800">{formatDateTime(s.startTime)}</div>
+                        </TableCell>
+                        <TableCell className={dashboardTableCellClass}>
+                          <div className="font-medium text-zinc-800">
+                            {isOpen ? '—' : formatDateTime(s.endTime)}
                           </div>
                         </TableCell>
-
-                        {/* Opened By */}
                         <TableCell className={dashboardTableCellClass}>
                           <div className="text-zinc-700 font-medium flex items-center gap-1.5">
                             <User className="size-3.5 text-zinc-400 shrink-0" />
                             <span className="truncate max-w-[130px]">{s.openedBy?.fullName || 'Staff'}</span>
                           </div>
                         </TableCell>
-
-                        {/* Closed By */}
-                        <TableCell className={dashboardTableCellClass}>
-                          {s.closedBy ? (
-                            <div className="text-zinc-700 font-medium flex items-center gap-1.5">
-                              <User className="size-3.5 text-zinc-400 shrink-0" />
-                              <span className="truncate max-w-[130px]">{s.closedBy.fullName}</span>
-                            </div>
-                          ) : isOpen ? (
-                            <span className="text-[11px] text-emerald-600 font-semibold">
-                              (In Progress)
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-zinc-400">
-                              System (Auto 4:00 AM)
-                            </span>
-                          )}
-                        </TableCell>
-
                         {/* Total Sales */}
                         <TableCell className={cn(dashboardTableCellClass, 'font-bold text-emerald-700')}>
                           ${Number(s.totalSales || 0).toFixed(2)}
@@ -550,20 +674,6 @@ export default function SessionsManagementPage() {
                           <span className="inline-flex px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold text-[11px]">
                             {s.totalOrders || 0} Orders
                           </span>
-                        </TableCell>
-
-                        {/* Status */}
-                        <TableCell className={cn(dashboardTableCellClass, 'text-center')}>
-                          {isOpen ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-bold shadow-2xs">
-                              <span className="size-1.5 rounded-full bg-white animate-pulse" />
-                              OPEN
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-zinc-500 text-white text-[11px] font-bold">
-                              CLOSED
-                            </span>
-                          )}
                         </TableCell>
 
                         {/* Actions */}
@@ -644,22 +754,26 @@ export default function SessionsManagementPage() {
             }
           }}
         >
-          <DialogContent className="sm:max-w-2xl p-0 gap-0 overflow-hidden rounded-2xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#161616] shadow-xl">
-            {/* Standard clean modal header */}
+          <DialogContent className="sm:max-w-2xl p-0 gap-0 overflow-hidden rounded-2xl border border-zinc-200 dark:border-[#2a2a2a] bg-white dark:bg-[#161616] shadow-xl flex flex-col max-h-[90vh]">
             <div className="shrink-0 px-6 py-4 border-b border-zinc-100 dark:border-[#2a2a2a] bg-zinc-50/40 dark:bg-[#1a1a1a]">
               <DialogHeader className="space-y-0.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="size-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="size-8 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
                       <Receipt className="size-4 text-primary" />
                     </div>
-                    <DialogTitle className="text-lg font-semibold text-[#1e293b] dark:text-white">
-                      Session Details #{selectedSessionForDetails.id}
-                    </DialogTitle>
+                    <div className="min-w-0">
+                      <DialogTitle className="text-lg font-semibold text-[#1e293b] dark:text-white">
+                        Session Details #{selectedSessionForDetails.id}
+                      </DialogTitle>
+                      <DialogDescription className="text-zinc-500 dark:text-zinc-400 text-xs">
+                        Business Date: {formatDate(selectedSessionForDetails.sessionDate)} • Opened by {selectedSessionForDetails.openedBy?.fullName || 'Staff'}
+                      </DialogDescription>
+                    </div>
                   </div>
                   <span
                     className={cn(
-                      'px-2.5 py-0.5 rounded-full text-xs font-bold',
+                      'px-2.5 py-0.5 rounded-full text-xs font-bold shrink-0',
                       selectedSessionForDetails.status === 'OPEN'
                         ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
                         : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
@@ -668,13 +782,10 @@ export default function SessionsManagementPage() {
                     {selectedSessionForDetails.status}
                   </span>
                 </div>
-                <DialogDescription className="text-zinc-500 dark:text-zinc-400 text-xs">
-                  Business Date: {formatDate(selectedSessionForDetails.sessionDate)} • Opened by {selectedSessionForDetails.openedBy?.fullName || 'Staff'}
-                </DialogDescription>
               </DialogHeader>
             </div>
 
-            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+            <div className="p-6 space-y-4 overflow-y-auto min-h-0 flex-1">
               {sessionDetailsLoading ? (
                 <div className="py-12 text-center text-zinc-400">
                   <Loader2 className="size-6 animate-spin mx-auto mb-2 text-primary" />
@@ -810,30 +921,60 @@ export default function SessionsManagementPage() {
                     </div>
                   </div>
 
-                  {/* Payment Methods Breakdown */}
-                  {detailedSessionData?.liveStats?.paymentMethodsList && detailedSessionData.liveStats.paymentMethodsList.length > 0 && (
+                  {(() => {
+                    const opening = detailedSessionData?.openingBalances || selectedSessionForDetails.openingBalances || [];
+                    const closing = detailedSessionData?.closingBalances || selectedSessionForDetails.closingBalances || [];
+                    const sales = detailedSessionData?.liveStats?.paymentMethodsList || [];
+                    const keys = Array.from(new Set([
+                      ...opening.map((m) => m.method),
+                      ...sales.map((m) => m.method),
+                      ...closing.map((m) => m.method),
+                    ]));
+                    if (!keys.length) return null;
+                    return (
                     <div className="rounded-xl border border-zinc-200 overflow-hidden text-xs">
                       <div className="bg-zinc-50 px-4 py-2.5 border-b border-zinc-200 flex items-center justify-between">
-                        <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Payment Methods Breakdown</span>
-                        <span className="text-[10px] text-zinc-400">{detailedSessionData.liveStats.paymentMethodsList.length} methods</span>
+                        <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Payment Methods</span>
+                        <span className="text-[10px] text-zinc-400">{keys.length} methods</span>
                       </div>
-                      <div className="divide-y divide-zinc-100">
-                        {detailedSessionData.liveStats.paymentMethodsList.map((m: any) => (
-                          <div key={m.method} className="px-4 py-2.5 flex items-center justify-between">
-                            <div>
-                              <span className="font-semibold text-zinc-800">{m.label}</span>
-                              <span className="text-zinc-400 ml-2">({m.count} {m.count === 1 ? 'order' : 'orders'})</span>
-                            </div>
-                            <span className="font-bold text-zinc-900">${Number(m.amount).toFixed(2)}</span>
-                          </div>
-                        ))}
-                        <div className="px-4 py-2.5 flex items-center justify-between bg-zinc-50 font-bold">
-                          <span className="text-zinc-700">Total Sales</span>
-                          <span className="text-emerald-700">${Number(detailedSessionData.liveStats.totalSales || 0).toFixed(2)}</span>
-                        </div>
-                      </div>
+                      <table className="w-full text-xs">
+                        <thead className="bg-zinc-50/80 text-[10px] text-zinc-500 uppercase font-semibold border-b border-zinc-200">
+                          <tr>
+                            <th className="py-2 px-3 text-left">Method</th>
+                            <th className="py-2 px-3 text-right">Opening</th>
+                            <th className="py-2 px-3 text-right">Sales</th>
+                            <th className="py-2 px-3 text-right">Counted</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100">
+                          {keys.map((key) => {
+                            const openRow = opening.find((m) => m.method === key);
+                            const saleRow = sales.find((m) => m.method === key);
+                            const closeRow = closing.find((m) => m.method === key);
+                            const label = closeRow?.label || saleRow?.label || openRow?.label || key;
+                            return (
+                              <tr key={key}>
+                                <td className="py-2.5 px-3 font-semibold text-zinc-800">
+                                  {label}
+                                  {saleRow ? <span className="text-zinc-400 font-normal ml-1">({saleRow.count})</span> : null}
+                                </td>
+                                <td className="py-2.5 px-3 text-right text-zinc-700">${Number(openRow?.amount || 0).toFixed(2)}</td>
+                                <td className="py-2.5 px-3 text-right font-bold text-zinc-900">${Number(saleRow?.amount || 0).toFixed(2)}</td>
+                                <td className="py-2.5 px-3 text-right text-zinc-700">{closeRow ? `$${Number(closeRow.amount).toFixed(2)}` : '—'}</td>
+                              </tr>
+                            );
+                          })}
+                          <tr className="bg-zinc-50 font-bold">
+                            <td className="py-2.5 px-3 text-zinc-700">Total Sales</td>
+                            <td />
+                            <td className="py-2.5 px-3 text-right text-emerald-700">${Number(detailedSessionData?.liveStats?.totalSales || selectedSessionForDetails.totalSales || 0).toFixed(2)}</td>
+                            <td />
+                          </tr>
+                        </tbody>
+                      </table>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Orders list */}
                   {detailedSessionData?.orders && detailedSessionData.orders.length > 0 ? (
@@ -879,32 +1020,32 @@ export default function SessionsManagementPage() {
                     </div>
                   ) : null}
 
-                  {/* Actions */}
-                  <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-100">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => window.print()}
-                      className="h-9 px-4 rounded-lg text-xs font-semibold gap-1.5 cursor-pointer"
-                    >
-                      <Printer className="size-3.5" />
-                      <span>Print Summary</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={() => {
-                        setSelectedSessionForDetails(null);
-                        setDetailedSessionData(null);
-                      }}
-                      className="h-9 px-4 rounded-lg text-xs font-semibold cursor-pointer"
-                    >
-                      Close
-                    </Button>
-                  </div>
                 </>
               )}
             </div>
+
+            <DialogFooter className="shrink-0 m-0 px-6 py-4 bg-zinc-50/50 dark:bg-[#1a1a1a] border-t border-zinc-100 dark:border-[#2a2a2a] sm:justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setSelectedSessionForDetails(null);
+                  setDetailedSessionData(null);
+                }}
+                className="h-10 rounded-xl border px-5 text-xs font-semibold"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={printSessionSummary}
+                disabled={sessionDetailsLoading}
+                className="h-10 rounded-xl bg-primary px-5 text-xs font-semibold !text-white hover:bg-primary/90 gap-1.5"
+              >
+                <Printer className="size-3.5" />
+                Print PDF
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
       )}

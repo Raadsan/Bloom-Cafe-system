@@ -133,7 +133,7 @@ export default function OrdersReportPage() {
   const [weeklyData, setWeeklyData] = useState(EMPTY_WEEKLY);
 
   // Filter mode: date range vs shift session
-  const [filterMode, setFilterMode] = useState<FilterMode>("date");
+  const [filterMode, setFilterMode] = useState<FilterMode>("shift");
   const [sessions, setSessions] = useState<ReportSession[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
   const [sessionsLoading, setSessionsLoading] = useState(false);
@@ -153,7 +153,12 @@ export default function OrdersReportPage() {
   useEffect(() => {
     setSessionsLoading(true);
     reportApi.getSessionsList()
-      .then((res) => { if (res.success) setSessions(res.data); })
+      .then((res) => {
+        if (!res.success) return;
+        const list = res.data || [];
+        setSessions(list);
+        setSelectedSessionId((current) => current ?? list[0]?.id ?? null);
+      })
       .catch(() => {})
       .finally(() => setSessionsLoading(false));
   }, []);
@@ -544,22 +549,8 @@ export default function OrdersReportPage() {
         <h1 className={pageHeaderTitleClass}>Orders & Sales Report</h1>
       </div>
       <div className="px-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Filter Mode Toggle */}
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <div className="flex items-center gap-1 bg-muted/40 border border-border rounded-lg p-1">
-            <button
-              type="button"
-              onClick={() => setFilterMode("date")}
-              className={cn(
-                "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all",
-                filterMode === "date"
-                  ? "bg-white dark:bg-zinc-800 text-primary shadow-sm border border-border"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <Calendar className="size-3.5" />
-              By Date
-            </button>
             <button
               type="button"
               onClick={() => setFilterMode("shift")}
@@ -573,13 +564,24 @@ export default function OrdersReportPage() {
               <Clock className="size-3.5" />
               By Shift
             </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode("date")}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all",
+                filterMode === "date"
+                  ? "bg-white dark:bg-zinc-800 text-primary shadow-sm border border-border"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Calendar className="size-3.5" />
+              By Date
+            </button>
           </div>
 
-          {/* Filter Controls */}
-          <div className="flex flex-wrap items-center gap-2 trezo-card p-2 flex-1 justify-end">
+          <div className="flex flex-wrap items-center gap-2 trezo-card p-2 w-fit">
             {filterMode === "date" ? (
               <>
-                {/* Preset Buttons */}
                 <div className="flex flex-wrap items-center gap-1 border-r border-border pr-2">
                   {[
                     { id: "all", label: "All Time" },
@@ -627,17 +629,15 @@ export default function OrdersReportPage() {
                   value={selectedSessionId ?? ""}
                   onChange={(e) => setSelectedSessionId(e.target.value ? Number(e.target.value) : null)}
                   disabled={sessionsLoading}
-                  className="text-xs font-semibold bg-transparent outline-none border border-border rounded-md px-2 py-1 text-foreground cursor-pointer min-w-[240px]"
+                  className="text-xs font-semibold bg-transparent outline-none border border-border rounded-md px-2 py-1 text-foreground cursor-pointer w-[210px]"
                 >
-                  <option value="">— Select a shift session —</option>
+                  <option value="">Select a shift</option>
                   {sessions.map((s) => {
-                    const dateStr = new Date(s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
+                    const dateStr = new Date(s.startTime || s.sessionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Africa/Mogadishu" });
                     const startStr = new Date(s.startTime).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Mogadishu" });
-                    const badge = s.status === "OPEN" ? "🟢" : "⚫";
-                    const opener = s.openedBy?.fullName || s.openedBy?.username || "";
                     return (
                       <option key={s.id} value={s.id}>
-                        {badge} {dateStr} · {startStr}{opener ? ` · ${opener}` : ""}
+                        {dateStr} ({startStr})
                       </option>
                     );
                   })}

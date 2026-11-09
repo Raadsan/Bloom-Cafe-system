@@ -3,6 +3,10 @@ export type WorkspaceKey = (typeof WORKSPACE_KEYS)[number];
 
 const POS_RESTAURANT_ROUTES = new Set([
   '/pos-terminal',
+  '/pos-dashboard',
+  '/pos-orders',
+  '/pos-payments',
+  '/pos-sessions',
   '/kitchen',
   '/ready-orders',
   '/my-sales',
