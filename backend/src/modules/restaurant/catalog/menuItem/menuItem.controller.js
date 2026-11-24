@@ -619,8 +619,31 @@ export const deleteMenuItem = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Menu item not found' })
     }
 
+    // Items that were already sold are part of order history, reports and accounting:
+    // archive them (hide from POS/menu) instead of deleting.
+    const timesOrdered = await prisma.orderitem.count({ where: { menuItemId: itemId } })
+    if (timesOrdered > 0) {
+      const archived = await prisma.menuitem.update({
+        where: { id: itemId },
+        data: { isAvailable: false, isSellable: false, isPurchasable: false },
+      })
+      await syncAccountingProduct(archived)
+      logAudit({ userId: req.user?.id, action: 'Archived', entity: 'MenuItem', entityId: itemId, description: `Archived menu item "${existing.name}" (used in ${timesOrdered} order lines)` })
+      invalidatePosMenuCatalogCache()
+      emitMenuChanged({ action: 'delete', id: itemId })
+      return res.status(200).json({
+        success: true,
+        archived: true,
+        message: 'Item-kan hore ayaa loo iibiyay, sidaas darteed waa la qariyay (archived) halkii la tirtiri lahaa.'
+      })
+    }
+
+    await prisma.$transaction([
+      prisma.menuitem.delete({ where: { id: itemId } }),
+      prisma.products.updateMany({ where: { sku: `MENU-${itemId}` }, data: { is_active: false, can_be_sold: false } }),
+    ])
+    // Remove the image only after the database delete succeeded.
     await deleteMenuImageFile(existing.imageUrl)
-    await prisma.menuitem.delete({ where: { id: itemId } })
 
     logAudit({ userId: req.user?.id, action: 'Deleted', entity: 'MenuItem', entityId: itemId, description: `Deleted menu item "${existing.name}"` })
     invalidatePosMenuCatalogCache()

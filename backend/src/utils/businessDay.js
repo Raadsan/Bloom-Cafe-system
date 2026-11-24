@@ -80,23 +80,17 @@ export async function ensureBusinessDayStorage() {
 
 export async function backfillBusinessDates() {
   await ensureBusinessDayStorage()
-  // Directly bind order date to the exact date it was created (East Africa Time UTC+3)
+  // Only fill orders that have NO business date yet (East Africa Time, UTC+3).
+  // An existing businessDate (e.g. the POS session/shift date) is never overwritten,
+  // and posted journal entries are never moved — that would push them out of their
+  // fiscal period and make accounting disagree with the shift reports.
   const missing = await prisma.$executeRawUnsafe(`
     UPDATE \`order\`
     SET businessDate = DATE(DATE_ADD(createdAt, INTERVAL 3 HOUR))
-    WHERE businessDate IS NULL OR businessDate <> DATE(DATE_ADD(createdAt, INTERVAL 3 HOUR))
+    WHERE businessDate IS NULL
   `)
-
-  const mismatched = await prisma.$executeRawUnsafe(`
-    UPDATE journal_entries je
-    INNER JOIN \`order\` o ON o.journalEntryId = je.id
-    SET je.entry_date = o.businessDate
-    WHERE o.businessDate IS NOT NULL
-      AND je.source_type = 'pos_order'
-      AND DATE(je.entry_date) <> o.businessDate
-  `)
-  if (Number(missing) || Number(mismatched)) {
-    console.log(`[BusinessDay] Synced ${Number(missing) || 0} order dates directly to createdAt and moved ${Number(mismatched) || 0} journal dates`)
+  if (Number(missing)) {
+    console.log(`[BusinessDay] Filled businessDate for ${Number(missing)} order(s)`)
   }
 }
 

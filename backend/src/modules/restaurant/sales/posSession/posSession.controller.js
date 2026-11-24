@@ -6,6 +6,7 @@ import {
   autoCloseExpiredSessions,
   getActiveSession,
 } from '../../../../utils/sessionHelper.js'
+import { isPaid, isSaleOrder, roundMoney } from '../../../../utils/salesRules.js'
 
 function normalizePaymentMethod(method) {
   if (!method) return 'unpaid'
@@ -142,6 +143,62 @@ async function attachSessionBalances(sessions) {
   return sessions
 }
 
+/**
+ * Shift totals. One calculation used by "current", "close" and "details".
+ *   totalSales      = served + paid orders (same rule as reports & accounting)
+ *   totalCollected  = every PAID payment of the shift (incl. orders still in the kitchen)
+ *   totalCash / totalElectronic = collected money split by method
+ *   totalUnpaid     = open orders with no paid payment yet
+ * Cancelled orders are ignored.
+ */
+export function computeSessionStats(orders = [], openingCash = 0) {
+  let totalSales = 0
+  let totalCollected = 0
+  let totalCash = 0
+  let totalElectronic = 0
+  let totalUnpaid = 0
+  let unpaidServedCount = 0
+  const paymentBreakdown = {}
+  const methodsMap = {}
+  const active = orders.filter((ord) => ord.status !== 'cancelled')
+
+  for (const ord of active) {
+    const orderTotal = Number(ord.total || 0)
+    if (isSaleOrder(ord)) totalSales += orderTotal
+    const method = isPaid(ord) ? normalizePaymentMethod(ord.payment?.method) : 'unpaid'
+    if (method === 'unpaid' && ['served', 'completed'].includes(ord.status)) unpaidServedCount += 1
+
+    paymentBreakdown[method] = roundMoney((paymentBreakdown[method] || 0) + orderTotal)
+    if (!methodsMap[method]) {
+      methodsMap[method] = { method, label: getPaymentMethodLabel(method), amount: 0, count: 0 }
+    }
+    methodsMap[method].amount = roundMoney(methodsMap[method].amount + orderTotal)
+    methodsMap[method].count += 1
+
+    if (method === 'unpaid') totalUnpaid += orderTotal
+    else {
+      totalCollected += orderTotal
+      if (method === 'cash') totalCash += orderTotal
+      else totalElectronic += orderTotal
+    }
+  }
+
+  const opening = Number(openingCash || 0)
+  return {
+    totalOrders: active.length,
+    totalSales: roundMoney(totalSales),
+    totalCollected: roundMoney(totalCollected),
+    totalCash: roundMoney(totalCash),
+    totalElectronic: roundMoney(totalElectronic),
+    totalUnpaid: roundMoney(totalUnpaid),
+    unpaidServedCount,
+    openingCash: opening,
+    expectedCashInDrawer: roundMoney(opening + totalCash),
+    paymentBreakdown,
+    paymentMethodsList: Object.values(methodsMap),
+  }
+}
+
 async function settleOpenSession(session, { userId = null, closingCash, notes, closingBalances } = {}) {
   const orders = await prisma.order.findMany({
     where: {
@@ -151,40 +208,10 @@ async function settleOpenSession(session, { userId = null, closingCash, notes, c
     include: { payment: true },
   })
 
-  let totalSales = 0
-  let totalCash = 0
-  let totalElectronic = 0
-  let totalUnpaid = 0
-  const paymentBreakdown = {}
-  const methodsMap = {}
+  const stats = computeSessionStats(orders, session.openingCash)
 
-  for (const ord of orders) {
-    const orderTotal = Number(ord.total || 0)
-    totalSales += orderTotal
-    const rawMethod = ord.payment?.method || (ord.paymentStatus === 'paid' ? 'cash' : 'unpaid')
-    const method = normalizePaymentMethod(rawMethod)
-    paymentBreakdown[method] = Number(((paymentBreakdown[method] || 0) + orderTotal).toFixed(2))
-
-    if (!methodsMap[method]) {
-      methodsMap[method] = {
-        method,
-        label: getPaymentMethodLabel(method),
-        amount: 0,
-        count: 0,
-      }
-    }
-    methodsMap[method].amount = Number((methodsMap[method].amount + orderTotal).toFixed(2))
-    methodsMap[method].count += 1
-
-    if (method === 'cash') totalCash += orderTotal
-    else if (method === 'unpaid') totalUnpaid += orderTotal
-    else totalElectronic += orderTotal
-  }
-
-  const totalOrders = orders.length
   const countedBalances = sanitizeBalances(closingBalances)
-  const openingCash = Number(session.openingCash || 0)
-  const expectedClosingCash = Number((openingCash + totalCash).toFixed(2))
+  const expectedClosingCash = stats.expectedCashInDrawer
   const countedCash = countedBalances.length ? cashAmountFromBalances(countedBalances) : null
   const finalClosingCash =
     closingCash !== undefined && closingCash !== null && closingCash !== ''
@@ -199,8 +226,8 @@ async function settleOpenSession(session, { userId = null, closingCash, notes, c
       status: 'CLOSED',
       closedById: userId || undefined,
       closingCash: finalClosingCash,
-      totalSales: Number(totalSales.toFixed(2)),
-      totalOrders,
+      totalSales: stats.totalSales,
+      totalOrders: stats.totalOrders,
       notes: notes ? (session.notes ? `${session.notes}\n${notes}` : notes) : session.notes,
     },
     include: {
@@ -217,16 +244,9 @@ async function settleOpenSession(session, { userId = null, closingCash, notes, c
   return {
     updated,
     summary: {
-      totalOrders,
-      totalSales: Number(totalSales.toFixed(2)),
-      totalCash: Number(totalCash.toFixed(2)),
-      totalElectronic: Number(totalElectronic.toFixed(2)),
-      totalUnpaid: Number(totalUnpaid.toFixed(2)),
-      openingCash,
+      ...stats,
       closingCash: updated.closingCash,
-      expectedCashInDrawer: expectedClosingCash,
-      paymentBreakdown,
-      paymentMethodsList: Object.values(methodsMap),
+      cashDifference: roundMoney(Number(updated.closingCash || 0) - stats.expectedCashInDrawer),
     },
   }
 }
@@ -263,63 +283,13 @@ export const getCurrentSession = async (req, res) => {
       },
     })
 
-    const totalOrders = orders.length
-    let totalSales = 0
-    let totalCash = 0
-    let totalElectronic = 0
-    let totalUnpaid = 0
-    const paymentBreakdown = {}
-    const methodsMap = {}
-
-    for (const ord of orders) {
-      const orderTotal = Number(ord.total || 0)
-      totalSales += orderTotal
-      const rawMethod = ord.payment?.method || (ord.paymentStatus === 'paid' ? 'cash' : 'unpaid')
-      const method = normalizePaymentMethod(rawMethod)
-      paymentBreakdown[method] = Number(((paymentBreakdown[method] || 0) + orderTotal).toFixed(2))
-
-      if (!methodsMap[method]) {
-        methodsMap[method] = {
-          method,
-          label: getPaymentMethodLabel(method),
-          amount: 0,
-          count: 0,
-        }
-      }
-      methodsMap[method].amount = Number((methodsMap[method].amount + orderTotal).toFixed(2))
-      methodsMap[method].count += 1
-
-      if (method === 'cash') {
-        totalCash += orderTotal
-      } else if (method === 'unpaid') {
-        totalUnpaid += orderTotal
-      } else {
-        totalElectronic += orderTotal
-      }
-    }
-
-    const openingCash = Number(active.openingCash || 0)
-    const expectedCashInDrawer = Number((openingCash + totalCash).toFixed(2))
-    const paymentMethodsList = Object.values(methodsMap)
+    const liveStats = computeSessionStats(orders, active.openingCash)
     await attachSessionBalances(active)
 
     return res.status(200).json({
       success: true,
       active: true,
-      data: {
-        ...active,
-        liveStats: {
-          totalOrders,
-          totalSales: Number(totalSales.toFixed(2)),
-          totalCash: Number(totalCash.toFixed(2)),
-          totalElectronic: Number(totalElectronic.toFixed(2)),
-          totalUnpaid: Number(totalUnpaid.toFixed(2)),
-          openingCash,
-          expectedCashInDrawer,
-          paymentBreakdown,
-          paymentMethodsList,
-        },
-      },
+      data: { ...active, liveStats },
     })
   } catch (error) {
     console.error('[getCurrentSession error]:', error)
@@ -530,6 +500,7 @@ export const getSessionById = async (req, res) => {
             orderType: true,
             customerName: true,
             createdAt: true,
+            accountingStatus: true,
             payment: {
               select: {
                 method: true,
@@ -550,63 +521,11 @@ export const getSessionById = async (req, res) => {
 
     await attachSessionBalances(session)
 
-    // Compute comprehensive stats and payment breakdown for this session
-    const totalOrders = session.orders ? session.orders.length : (session.totalOrders || 0)
-    let totalSales = 0
-    let totalCash = 0
-    let totalElectronic = 0
-    let totalUnpaid = 0
-    const paymentBreakdown = {}
-    const methodsMap = {}
-
-    for (const ord of (session.orders || [])) {
-      if (ord.status === 'cancelled') continue
-      const orderTotal = Number(ord.total || 0)
-      totalSales += orderTotal
-      const rawMethod = ord.payment?.method || (ord.payment?.status === 'completed' ? 'cash' : 'unpaid')
-      const method = normalizePaymentMethod(rawMethod)
-      paymentBreakdown[method] = Number(((paymentBreakdown[method] || 0) + orderTotal).toFixed(2))
-
-      if (!methodsMap[method]) {
-        methodsMap[method] = {
-          method,
-          label: getPaymentMethodLabel(method),
-          amount: 0,
-          count: 0,
-        }
-      }
-      methodsMap[method].amount = Number((methodsMap[method].amount + orderTotal).toFixed(2))
-      methodsMap[method].count += 1
-
-      if (method === 'cash') {
-        totalCash += orderTotal
-      } else if (method === 'unpaid') {
-        totalUnpaid += orderTotal
-      } else {
-        totalElectronic += orderTotal
-      }
-    }
-
-    const openingCash = Number(session.openingCash || 0)
-    const expectedCashInDrawer = Number((openingCash + totalCash).toFixed(2))
-    const paymentMethodsList = Object.values(methodsMap)
+    const liveStats = computeSessionStats(session.orders || [], session.openingCash)
 
     return res.status(200).json({
       success: true,
-      data: {
-        ...session,
-        liveStats: {
-          totalOrders,
-          totalSales: Number(totalSales.toFixed(2)),
-          totalCash: Number(totalCash.toFixed(2)),
-          totalElectronic: Number(totalElectronic.toFixed(2)),
-          totalUnpaid: Number(totalUnpaid.toFixed(2)),
-          openingCash,
-          expectedCashInDrawer,
-          paymentBreakdown,
-          paymentMethodsList,
-        },
-      },
+      data: { ...session, liveStats },
     })
   } catch (error) {
     console.error('[getSessionById error]:', error)

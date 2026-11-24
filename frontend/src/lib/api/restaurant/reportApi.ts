@@ -7,6 +7,61 @@ const SUMMARY_KEY = 'report_dashboard_summary';
 const WEEKLY_KEY = 'report_weekly_analytics';
 const INIT_KEY = 'report_dashboard_init';
 
+/** Restaurant ↔ Accounting reconciliation (GET /reports/reconciliation). */
+export interface ReconciliationIssueRow {
+  id: number;
+  orderNumber: string;
+  date: string | null;
+  status: string;
+  paymentStatus: string;
+  paymentMethod: string | null;
+  total: number;
+  accountingStatus: string;
+  error: string | null;
+}
+
+export interface ReconciliationIssueGroup {
+  count: number;
+  amount: number;
+  rows: ReconciliationIssueRow[];
+}
+
+export interface ReconciliationDay {
+  date: string;
+  orders: number;
+  restaurantTotal: number;
+  restaurantTax: number;
+  entries: number;
+  accountingTotal: number;
+  accountingTax: number;
+  gap: number;
+}
+
+export interface ReconciliationReport {
+  range: { from: string; to: string };
+  status: 'balanced' | 'attention';
+  summary: {
+    restaurant: { orders: number; subTotal: number; discount: number; tax: number; total: number };
+    accounting: { entries: number; settlement: number; revenue: number; tax: number; reversedEntries: number; reversedAmount: number };
+    gap: number;
+  };
+  days: ReconciliationDay[];
+  issues: {
+    failed: ReconciliationIssueGroup;
+    notPosted: ReconciliationIssueGroup;
+    unpaidServed: ReconciliationIssueGroup;
+    paidNotServed: ReconciliationIssueGroup;
+    journalOutsidePeriod: number;
+  };
+}
+
+export interface PostPendingResult {
+  attempted: number;
+  posted: number;
+  failed: number;
+  errors: { id: number; message: string }[];
+}
+
 export interface DashboardInitPayload {
   summary: {
     totalOrders: number;
@@ -394,6 +449,17 @@ export const reportApi = {
     const tz = params?.tzOffset ?? (typeof window !== 'undefined' ? new Date().getTimezoneOffset().toString() : '-180');
     query.set('tzOffset', tz);
     const res = await api.get(`/reports/clients?${query.toString()}`);
+    return res.data;
+  },
+
+  getReconciliationReport: async (params: { startDate: string; endDate: string }): Promise<{ success: boolean; data: ReconciliationReport }> => {
+    const query = new URLSearchParams({ startDate: params.startDate, endDate: params.endDate });
+    const res = await api.get(`/reports/reconciliation?${query.toString()}`);
+    return res.data;
+  },
+
+  postPendingSalesToAccounting: async (params: { startDate: string; endDate: string }): Promise<{ success: boolean; data: PostPendingResult }> => {
+    const res = await api.post('/reports/reconciliation/post-pending', params);
     return res.data;
   },
 };

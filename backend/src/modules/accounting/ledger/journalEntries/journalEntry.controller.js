@@ -12,9 +12,55 @@ const safeError = (res, error, operation) => {
 
 const entryInclude = { journal_items: { orderBy: { sequence: 'asc' } } }
 
-export const getAll = async (_req, res) => {
+const csv = (value) => String(value || '').split(',').map((v) => v.trim()).filter(Boolean)
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * GET /journal-entries
+ *   ?company_id= &state=draft,posted &source_type=manual,pos_order &journal_type=cash,bank
+ *   &date_from=YYYY-MM-DD &date_to=YYYY-MM-DD &limit= &offset=
+ *   &items=none   -> header rows only + total_debit/total_credit computed in SQL (fast list view)
+ * Without parameters it behaves as before (all entries with their lines).
+ */
+export const getAll = async (req, res) => {
     try {
-        const data = await prisma.journal_entries.findMany({ include: entryInclude, orderBy: [{ entry_date: 'desc' }, { id: 'desc' }] })
+        const q = req.query || {}
+        const where = {}
+        if (q.company_id) where.company_id = Number(q.company_id)
+        if (csv(q.state).length) where.state = { in: csv(q.state) }
+        if (csv(q.source_type).length) where.source_type = { in: csv(q.source_type) }
+        if (csv(q.journal_type).length) where.journals = { journal_type: { in: csv(q.journal_type) } }
+        if (DATE_KEY.test(q.date_from || '') || DATE_KEY.test(q.date_to || '')) {
+            where.entry_date = {}
+            if (DATE_KEY.test(q.date_from || '')) where.entry_date.gte = new Date(`${q.date_from}T00:00:00.000Z`)
+            if (DATE_KEY.test(q.date_to || '')) where.entry_date.lte = new Date(`${q.date_to}T00:00:00.000Z`)
+        }
+        const take = q.limit ? Math.min(Math.max(Number(q.limit) || 0, 1), 5000) : undefined
+        const skip = q.offset ? Math.max(Number(q.offset) || 0, 0) : undefined
+        const orderBy = [{ entry_date: 'desc' }, { id: 'desc' }]
+
+        if (q.items !== 'none') {
+            const data = await prisma.journal_entries.findMany({ where, include: entryInclude, orderBy, take, skip })
+            return res.status(200).json({ success: true, data })
+        }
+
+        // Totals are summed in the database (one row per entry) instead of sending every line.
+        const paged = take != null || skip != null
+        const [entries, totals] = await Promise.all([
+            prisma.journal_entries.findMany({ where, orderBy, take, skip }),
+            paged
+                ? Promise.resolve(null)
+                : prisma.journal_items.groupBy({ by: ['entry_id'], where: { journal_entries: where }, _sum: { debit: true, credit: true } }),
+        ])
+        const pageTotals = totals ?? (entries.length
+            ? await prisma.journal_items.groupBy({ by: ['entry_id'], where: { entry_id: { in: entries.map((e) => e.id) } }, _sum: { debit: true, credit: true } })
+            : [])
+        const byEntry = new Map(pageTotals.map((t) => [t.entry_id, t._sum]))
+        const data = entries.map((e) => ({
+            ...e,
+            total_debit: Number(byEntry.get(e.id)?.debit || 0),
+            total_credit: Number(byEntry.get(e.id)?.credit || 0),
+        }))
         res.status(200).json({ success: true, data })
     } catch (error) { safeError(res, error, 'load') }
 }

@@ -1,7 +1,9 @@
 import prisma from '../../../config/db.js'
 import { businessDateKey, dateFromKey, formatDateKey } from '../../../utils/businessDay.js'
+import { isSaleOrder, roundMoney } from '../../../utils/salesRules.js'
 
-const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100
+/** Max cent drift allowed between stored order totals (older orders were rounded per line). */
+const ROUNDING_TOLERANCE = 0.05
 const normalize = (value) => String(value || '').trim().toLowerCase()
 
 export class POSAccountingError extends Error {
@@ -23,9 +25,12 @@ export function classifyPOSPayment(payment) {
 
 /**
  * Net-revenue discount method:
- *   Dr settlement = final total
- *   Cr revenue    = subtotal - discount
+ *   Dr settlement = final total (the money actually received)
  *   Cr tax        = tax
+ *   Cr revenue    = final total - tax  (= subtotal - discount, ± rounding cents)
+ *
+ * Revenue absorbs any sub-cent rounding drift so the entry always balances
+ * against the cash really collected.
  */
 export function buildPOSJournalPlan({
   order,
@@ -44,7 +49,7 @@ export function buildPOSJournalPlan({
   if (grossSales < 0 || discount < 0 || tax < 0 || finalTotal < 0 || netSales < 0) {
     throw new POSAccountingError('POS order contains invalid negative accounting totals')
   }
-  if (Math.abs(roundMoney(netSales + tax) - finalTotal) > 0.01) {
+  if (Math.abs(roundMoney(netSales + tax) - finalTotal) > ROUNDING_TOLERANCE) {
     throw new POSAccountingError(
       `POS order totals do not reconcile: net sales ${netSales.toFixed(2)} + tax ${tax.toFixed(2)} != total ${finalTotal.toFixed(2)}`
     )
@@ -55,6 +60,8 @@ export function buildPOSJournalPlan({
   if (tax > 0 && !taxAccountId) {
     throw new POSAccountingError('A Sales Tax Payable account is required for taxed POS orders')
   }
+
+  const balancedNetSales = roundMoney(finalTotal - tax)
 
   const reference = order.orderNumber || `POS-${String(order.id).padStart(8, '0')}`
   const common = { currency_id: currencyId, amount_currency: null }
@@ -76,7 +83,7 @@ export function buildPOSJournalPlan({
       partner_type: null,
       partner_id: null,
       debit: 0,
-      credit: netSales,
+      credit: balancedNetSales,
       ...common,
     },
   ]
@@ -97,7 +104,7 @@ export function buildPOSJournalPlan({
   if (debit <= 0 || Math.abs(debit - credit) > 0.005) {
     throw new POSAccountingError(`POS journal entry is unbalanced: debit ${debit.toFixed(2)}, credit ${credit.toFixed(2)}`)
   }
-  return { reference, grossSales, discount, netSales, tax, finalTotal, debit, credit, items }
+  return { reference, grossSales, discount, netSales: balancedNetSales, tax, finalTotal, debit, credit, items }
 }
 
 async function resolveCompany(tx, order) {
@@ -148,12 +155,17 @@ async function resolveRouting(tx, order, company) {
     const settlementAccount = matchedPaymentMethod.chart_of_accounts
     const isMobileWallet = /^100[3-9]/.test(String(settlementAccount?.code || '')) || /mobile\s*wallet|evc|edahab|merchant|\bibs\b|waafi/.test(normalize(`${matchedPaymentMethod.code} ${matchedPaymentMethod.name} ${settlementAccount?.name}`))
     if (isMobileWallet) {
-      const walletCode = String(matchedPaymentMethod.code || `W${settlementAccount?.code || 'ALLET'}`).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16)
-      journal = await tx.journals.upsert({
-        where: { company_id_code: { company_id: company.id, code: walletCode } },
-        update: { name: settlementAccount.name, journal_type: 'bank', default_debit_account_id: settlementAccountId, default_credit_account_id: settlementAccountId, is_active: true },
-        create: { company_id: company.id, code: walletCode, name: settlementAccount.name, journal_type: 'bank', default_debit_account_id: settlementAccountId, default_credit_account_id: settlementAccountId, currency_id: company.currency_id, sequence_prefix: walletCode, is_active: true },
-      })
+      // journals.code is VARCHAR(8). Existing journals are reused as-is: we never
+      // rename them or repoint their default accounts while posting an order.
+      const walletCode = String(matchedPaymentMethod.code || `W${settlementAccount?.code || 'ALLET'}`)
+        .toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)
+      journal = journals.find((row) => row.code.toUpperCase() === walletCode)
+        || journals.find((row) => row.journal_type === 'bank' && row.default_debit_account_id === settlementAccountId)
+      if (!journal) {
+        journal = await tx.journals.create({
+          data: { company_id: company.id, code: walletCode, name: `Mobile Wallet - ${matchedPaymentMethod.name}`.slice(0, 128), journal_type: 'bank', default_debit_account_id: settlementAccountId, default_credit_account_id: settlementAccountId, currency_id: company.currency_id, sequence_prefix: walletCode, is_active: true },
+        })
+      }
     } else {
       journal = journals.find((row) => row.journal_type === journalType && row.default_debit_account_id === matchedPaymentMethod.gl_account_id)
         || journals.find((row) => row.journal_type === journalType)
@@ -245,14 +257,18 @@ export async function processCompletedPOSOrder(orderId, { db = prisma } = {}) {
         await tx.order.update({ where: { id: order.id }, data: { accountingStatus: 'posted', journalEntryId: existing.id, accountedAt: existing.posted_at || new Date(), accountingError: null } })
         return { status: 'already_posted', journalEntryId: existing.id }
       }
-      const orderStatus = normalize(order.status)
-      const orderType = normalize(order.orderType) || 'dine-in'
-      const isSuccessfulPOSOrder =
-        ['dine-in', 'takeaway', 'delivery', 'eating'].includes(orderType) &&
-        ['served', 'completed', 'paid'].includes(orderStatus) &&
-        normalize(order.payment?.status) === 'paid'
-      if (!isSuccessfulPOSOrder) {
+      // Only served/completed AND paid orders are sales (see utils/salesRules.js).
+      if (!isSaleOrder(order)) {
         return { status: 'not_eligible', orderSource: order.source, orderStatus: order.status, paymentStatus: order.payment?.status || null }
+      }
+
+      if (roundMoney(order.total) <= 0) {
+        // Nothing to journal (100% discount). Mark it so it is not retried forever.
+        await tx.order.update({
+          where: { id: order.id },
+          data: { accountingStatus: 'skipped', accountedAt: new Date(), accountingError: 'Zero total – no journal entry needed' },
+        })
+        return { status: 'zero_total' }
       }
 
       const company = await resolveCompany(tx, order)
@@ -319,7 +335,7 @@ export async function processCompletedPOSOrder(orderId, { db = prisma } = {}) {
   } catch (error) {
     const text = error instanceof Error ? error.message : 'Unknown POS accounting error'
     await db.order.updateMany({
-      where: { id: parsedId, status: { in: ['served', 'completed', 'paid'] }, accountingStatus: { not: 'posted' } },
+      where: { id: parsedId, accountingStatus: { notIn: ['posted', 'reversed', 'skipped'] } },
       data: { accountingStatus: 'failed', accountingError: text.slice(0, 4000) },
     }).catch((updateError) => console.error('Unable to save POS accounting failure:', updateError))
     throw error
@@ -337,4 +353,64 @@ export async function processCompletedPOSOrderSafely(orderId, context = '') {
     console.error(`POS accounting failed${context ? ` (${context})` : ''} for order ${orderId}:`, error)
     return { status: 'failed', error: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/**
+ * Reverses the posted journal entry of a POS order (used when a paid order is
+ * cancelled/refunded). Creates a mirror entry (debits <-> credits) dated today,
+ * linked through `reversed_entry_id`, and marks the order `reversed`.
+ */
+export async function reversePOSOrderAccounting(orderId, { db = prisma, reason = 'Order cancelled' } = {}) {
+  const parsedId = Number(orderId)
+  return db.$transaction(async (tx) => {
+    const order = await tx.order.findUnique({ where: { id: parsedId }, select: { id: true, orderNumber: true, journalEntryId: true, accountingStatus: true } })
+    if (!order) throw new POSAccountingError('POS order not found', 'NOT_FOUND')
+    if (!order.journalEntryId || order.accountingStatus !== 'posted') return { status: 'nothing_to_reverse' }
+
+    const original = await tx.journal_entries.findUnique({ where: { id: order.journalEntryId }, include: { journal_items: true, journals: true } })
+    if (!original || original.state !== 'posted') return { status: 'nothing_to_reverse' }
+    const already = await tx.journal_entries.findFirst({ where: { reversed_entry_id: original.id }, select: { id: true } })
+    if (already) {
+      await tx.order.update({ where: { id: order.id }, data: { accountingStatus: 'reversed' } })
+      return { status: 'already_reversed', journalEntryId: already.id }
+    }
+
+    const entryDate = dateFromKey(businessDateKey(new Date()))
+    const fiscalPeriod = await tx.fiscal_periods.findFirst({
+      where: { state: 'open', fiscal_years: { company_id: original.company_id, state: 'open' }, start_date: { lte: entryDate }, end_date: { gte: entryDate } },
+    })
+    if (!fiscalPeriod) throw new POSAccountingError('No open fiscal period for today – cannot reverse the POS journal entry')
+
+    const reference = original.reference || order.orderNumber || `POS-${order.id}`
+    const reversal = await tx.journal_entries.create({
+      data: {
+        company_id: original.company_id,
+        journal_id: original.journal_id,
+        entry_number: await allocateEntryNumber(tx, original.journals, original.company_id),
+        entry_date: entryDate,
+        fiscal_period_id: fiscalPeriod.id,
+        reference: `REV-${reference}`.slice(0, 64),
+        narration: `Reversal of ${original.entry_number || reference}: ${reason}`.slice(0, 255),
+        state: 'posted',
+        source_type: 'manual',
+        reversed_entry_id: original.id,
+        posted_at: new Date(),
+        journal_items: {
+          create: original.journal_items.map((item) => ({
+            sequence: item.sequence,
+            account_id: item.account_id,
+            label: `Reversal: ${item.label || ''}`.slice(0, 255),
+            partner_type: item.partner_type,
+            partner_id: item.partner_id,
+            debit: item.credit,
+            credit: item.debit,
+            currency_id: item.currency_id,
+            amount_currency: item.amount_currency,
+          })),
+        },
+      },
+    })
+    await tx.order.update({ where: { id: order.id }, data: { accountingStatus: 'reversed', accountingError: null } })
+    return { status: 'reversed', journalEntryId: reversal.id, entryNumber: reversal.entry_number }
+  }, { maxWait: 10000, timeout: 30000 })
 }

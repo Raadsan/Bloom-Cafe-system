@@ -20,8 +20,8 @@ import {
   ensureSuppliersMenuItem,
   ensurePurchasesMenuItem,
   ensureIngredientsMenuItem,
-  ensureDailyReportMenuItem,
   ensurePosSessionsMenuItem,
+  ensureReconciliationReportMenuItem,
   warmAllMenusCache,
 } from './src/modules/restaurant/catalog/menu/menu.controller.js'
 import { initFirebase } from './src/utils/fcmService.js'
@@ -69,8 +69,8 @@ async function runStartupWarmup() {
   await ensureSuppliersMenuItem()
   await ensurePurchasesMenuItem()
   await ensureIngredientsMenuItem()
-  await ensureDailyReportMenuItem()
   await ensurePosSessionsMenuItem()
+  await ensureReconciliationReportMenuItem()
   await ensureCustomerInvoiceDefaults()
   await ensureWalletChartOfAccounts()
   await warmAllMenusCache()

@@ -99,7 +99,20 @@ async function runFullMenuProductSync() {
       is_active: item.isSellable || item.isPurchasable,
     }
     if (!existing) writes.push(prisma.products.create({ data: { sku, ...data } }))
-    else if (existing.sale_tax_id !== taxId) writes.push(prisma.products.update({ where: { id: existing.id }, data }))
+    else if (
+      existing.sale_tax_id !== taxId
+      || existing.name !== data.name
+      || Math.abs(Number(existing.list_price) - Number(data.list_price)) > 0.001
+      || Math.abs(Number(existing.standard_cost) - Number(data.standard_cost)) > 0.001
+      || existing.is_active !== data.is_active
+      || existing.can_be_sold !== data.can_be_sold
+    ) writes.push(prisma.products.update({ where: { id: existing.id }, data }))
+  }
+  // Products whose menu item no longer exists must not stay sellable in Accounting.
+  const menuSkus = new Set(menuItems.map((item) => `MENU-${item.id}`))
+  const orphanIds = products.filter((product) => product.is_active && !menuSkus.has(product.sku)).map((product) => product.id)
+  if (orphanIds.length) {
+    writes.push(prisma.products.updateMany({ where: { id: { in: orphanIds } }, data: { is_active: false, can_be_sold: false } }))
   }
   if (writes.length) await prisma.$transaction(writes)
 }

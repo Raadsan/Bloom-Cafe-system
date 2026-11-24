@@ -48,7 +48,7 @@ export default function GeneralLedgerPage({ kind }: { kind: Kind }) {
     setLoading(true);
     try {
       const [recordRows, journalRows, companyRows, accountRows, currencyRows, periodRows, yearRows] = await Promise.all([
-        isJournals ? journalApi.getAll() : journalEntryApi.getAll(), journalApi.getAll(), companyApi.getAll(), chartOfAccountApi.getAll(), currencyApi.getAll(), fiscalPeriodApi.getAll(), fiscalYearApi.getAll(),
+        isJournals ? journalApi.getAll() : journalEntryApi.getAll({ items: 'none' }), journalApi.getAll(), companyApi.getAll(), chartOfAccountApi.getAll(), currencyApi.getAll(), fiscalPeriodApi.getAll(), fiscalYearApi.getAll(),
       ]);
       setRows(recordRows); setJournals(journalRows); setCompanies(companyRows); setAccounts(accountRows); setCurrencies(currencyRows); setPeriods(periodRows); setFiscalYears(yearRows);
     } catch (error) { showToast(message(error), 'error'); } finally { setLoading(false); }
@@ -76,7 +76,13 @@ export default function GeneralLedgerPage({ kind }: { kind: Kind }) {
     }
     setFormOpen(true);
   }
-  function openEdit(row: Row) {
+  /** The list is loaded without lines (fast); fetch the full entry when it is opened. */
+  async function withLines(row: Row): Promise<Row> {
+    if (isJournals || Array.isArray(row.journal_items)) return row;
+    try { return (await journalEntryApi.getById(Number(row.id))) as Row; } catch (error) { showToast(message(error), 'error'); return row; }
+  }
+  async function openEdit(listRow: Row) {
+    const row = await withLines(listRow);
     setSelected(row);
     if (isJournals) setJournalForm({ company_id: String(row.company_id), name: String(row.name), code: String(row.code), journal_type: String(row.journal_type), default_debit_account_id: String(row.default_debit_account_id ?? ''), default_credit_account_id: String(row.default_credit_account_id ?? ''), currency_id: String(row.currency_id ?? ''), sequence_prefix: String(row.sequence_prefix ?? ''), next_sequence: String(row.next_sequence), is_active: Boolean(row.is_active), allow_manual_entries: Boolean(row.allow_manual_entries) });
     else setEntryForm({ company_id: String(row.company_id), journal_id: String(row.journal_id), entry_number: String(row.entry_number ?? ''), entry_date: dateValue(row.entry_date), fiscal_period_id: String(row.fiscal_period_id ?? ''), reference: String(row.reference ?? ''), narration: String(row.narration ?? ''), state: String(row.state), lines: ((row.journal_items as Row[]) || []).map((line) => ({ account_id: String(line.account_id), label: String(line.label ?? ''), debit: String(Number(line.debit || 0)), credit: String(Number(line.credit || 0)) })) });
@@ -111,9 +117,9 @@ export default function GeneralLedgerPage({ kind }: { kind: Kind }) {
     { key: 'journal', header: 'Journal', cell: (row) => String(journalMap.get(Number(row.journal_id))?.name || '—') },
     { key: 'reference', header: 'Reference', cell: (row) => String(row.reference || '—') },
     { key: 'narration', header: 'Narration', cell: (row) => <span className="block max-w-[220px] truncate">{String(row.narration || '—')}</span> },
-    { key: 'total', header: 'Total', align: 'right', cell: (row) => <span className="font-semibold">${money(((row.journal_items as Row[]) || []).reduce((sum, item) => sum + Number(item.debit), 0))}</span> },
+    { key: 'total', header: 'Total', align: 'right', cell: (row) => <span className="font-semibold">${money(row.total_debit != null ? Number(row.total_debit) : ((row.journal_items as Row[]) || []).reduce((sum, item) => sum + Number(item.debit), 0))}</span> },
     { key: 'state', header: 'State', align: 'center', cell: (row) => <EntryState state={String(row.state)} /> },
-    { key: 'actions', header: 'Actions', align: 'right', cell: (row) => { const editable = row.source_type === 'manual' && row.state === 'draft'; return <div className="flex justify-end gap-1"><button title="View" onClick={() => { setSelected(row); setViewOpen(true); }} className={actionBtnView}><Eye className="size-4" /></button>{editable && <><button title="Edit" onClick={() => openEdit(row)} className={actionBtnEdit}><Edit3 className="size-4" /></button><button title="Post" onClick={() => { setSelected(row); setPostOpen(true); }} className={actionBtnView}><Send className="size-4" /></button><button title="Delete" onClick={() => { setSelected(row); setDeleteOpen(true); }} className={actionBtnDelete}><Trash2 className="size-4" /></button></>}</div>; } },
+    { key: 'actions', header: 'Actions', align: 'right', cell: (row) => { const editable = row.source_type === 'manual' && row.state === 'draft'; return <div className="flex justify-end gap-1"><button title="View" onClick={async () => { setSelected(await withLines(row)); setViewOpen(true); }} className={actionBtnView}><Eye className="size-4" /></button>{editable && <><button title="Edit" onClick={() => openEdit(row)} className={actionBtnEdit}><Edit3 className="size-4" /></button><button title="Post" onClick={async () => { setSelected(await withLines(row)); setPostOpen(true); }} className={actionBtnView}><Send className="size-4" /></button><button title="Delete" onClick={() => { setSelected(row); setDeleteOpen(true); }} className={actionBtnDelete}><Trash2 className="size-4" /></button></>}</div>; } },
   ];
 
   return <main className="dashboard-scope space-y-5 p-4 sm:p-6 lg:p-8">

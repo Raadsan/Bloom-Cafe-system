@@ -1,7 +1,14 @@
 import prisma from '../../../../config/db.js'
 
+// The `review` table/model is not in prisma/schema.prisma yet. Until it is added
+// (model + migration), these endpoints answer cleanly instead of crashing with 500.
+const reviewsEnabled = () => Boolean(prisma.review)
+const reviewsDisabled = (res) =>
+  res.status(503).json({ success: false, message: 'Reviews are not enabled yet (review table missing).' })
+
 // CREATE REVIEW
 export const createReview = async (req, res) => {
+  if (!reviewsEnabled()) return reviewsDisabled(res)
   try {
     const { rating, comment, menuItemId } = req.body
     const userId = req.user.id
@@ -59,6 +66,7 @@ export const createReview = async (req, res) => {
 
 // GET REVIEWS FOR A MENU ITEM
 export const getMenuItemReviews = async (req, res) => {
+  if (!reviewsEnabled()) return res.status(200).json({ success: true, data: [], averageRating: 0, totalReviews: 0 })
   try {
     const { menuItemId } = req.params
 
@@ -80,6 +88,7 @@ export const getMenuItemReviews = async (req, res) => {
 
 // CHECK IF USER CAN REVIEW
 export const checkCanReview = async (req, res) => {
+  if (!reviewsEnabled()) return res.status(200).json({ success: true, canReview: false, message: 'Reviews are not enabled yet.' })
   try {
     const { menuItemId } = req.params
     const userId = req.user.id

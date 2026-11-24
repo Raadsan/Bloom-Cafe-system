@@ -50,7 +50,7 @@ export default function CashTransactionsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [entryRows, bankRows, companyRows, accountRows, journalRows, periodRows, yearRows, methodRows] = await Promise.all([journalEntryApi.getAll(), bankAccountApi.getAll(), companyApi.getAll(), chartOfAccountApi.getAll(), accountingJournalApi.getAll(), fiscalPeriodApi.getAll(), fiscalYearApi.getAll(), accountingPaymentMethodApi.getAll()]);
+      const [entryRows, bankRows, companyRows, accountRows, journalRows, periodRows, yearRows, methodRows] = await Promise.all([journalEntryApi.getAll({ source_type: 'manual', journal_type: 'bank,cash' }), bankAccountApi.getAll(), companyApi.getAll(), chartOfAccountApi.getAll(), accountingJournalApi.getAll(), fiscalPeriodApi.getAll(), fiscalYearApi.getAll(), accountingPaymentMethodApi.getAll()]);
       const bankJournalIds = new Set(journalRows.filter((row) => ['bank', 'cash'].includes(String(row.journal_type))).map((row) => row.id));
       setEntries(entryRows.filter((row) => row.source_type === 'manual' && bankJournalIds.has(Number(row.journal_id))));
       setBanks(bankRows); setMethods(methodRows); setCompanies(companyRows); setAccounts(accountRows); setJournals(journalRows); setPeriods(periodRows); setYears(yearRows);

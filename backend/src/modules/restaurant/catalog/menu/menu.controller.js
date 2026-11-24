@@ -1028,49 +1028,31 @@ export async function ensureIngredientsMenuItem() {
   }
 }
 
-export async function ensureDailyReportMenuItem() {
+/** Report → "Sales vs Accounting" (restaurant ↔ accounting reconciliation). */
+export async function ensureReconciliationReportMenuItem() {
   try {
-    const reportMenu = await prisma.menu.findFirst({
-      where: { OR: [{ title: 'Report' }, { url: '/report' }] }
-    });
+    const reportMenu = await prisma.menu.findFirst({ where: { OR: [{ url: '/report' }, { title: 'Report' }] } });
     if (!reportMenu) return;
 
-    let sub = await prisma.submenu.findFirst({
-      where: { menuId: reportMenu.id, url: '/report/daily' }
-    });
+    let sub = await prisma.submenu.findFirst({ where: { menuId: reportMenu.id, url: '/report/reconciliation' } });
     if (!sub) {
       sub = await prisma.submenu.create({
-        data: {
-          menuId: reportMenu.id,
-          title: 'Daily Report',
-          url: '/report/daily',
-          order: 1,
-          isActive: true
-        }
+        data: { menuId: reportMenu.id, title: 'Sales vs Accounting', url: '/report/reconciliation', order: 4, isActive: true },
       });
     }
 
-    const roleMenuAccesses = await prisma.roleMenuAccess.findMany({
-      where: { menuId: reportMenu.id }
-    });
+    const roleMenuAccesses = await prisma.roleMenuAccess.findMany({ where: { menuId: reportMenu.id } });
     for (const rma of roleMenuAccesses) {
       await prisma.roleSubMenuAccess.upsert({
         where: { roleMenuAccessId_subMenuId: { roleMenuAccessId: rma.id, subMenuId: sub.id } },
-        create: {
-          roleMenuAccessId: rma.id,
-          subMenuId: sub.id,
-          canView: true,
-          canAdd: true,
-          canEdit: true,
-          canDelete: true
-        },
-        update: { canView: true }
+        create: { roleMenuAccessId: rma.id, subMenuId: sub.id, canView: rma.canView, canAdd: rma.canAdd, canEdit: rma.canEdit, canDelete: false },
+        update: {},
       });
     }
     clearRoleMenusCache();
     clearAuthCaches();
   } catch (error) {
-    console.warn('ensureDailyReportMenuItem skipped:', error?.message);
+    console.warn('ensureReconciliationReportMenuItem skipped:', error?.message);
   }
 }
 

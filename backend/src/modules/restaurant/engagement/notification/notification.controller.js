@@ -224,17 +224,26 @@ export const getMyNotifications = async (req, res) => {
 export const getAllNotifications = async (req, res) => {
   try {
     const where = buildRoleWhere(req)
+    // Paginated: the table holds thousands of rows, never send them all at once.
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500)
+    const page = Math.max(Number(req.query.page) || 1, 1)
 
-    const notifications = await prisma.notification.findMany({
-      where,
-      orderBy: {
-        createdAt: "desc"
-      }
-    })
+    const [total, notifications] = await Promise.all([
+      prisma.notification.count({ where }),
+      prisma.notification.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        skip: (page - 1) * limit,
+      }),
+    ])
 
     res.status(200).json({
       success: true,
       count: notifications.length,
+      total,
+      page,
+      totalPages: Math.ceil(total / limit) || 1,
       data: notifications
     })
   } catch (error) {

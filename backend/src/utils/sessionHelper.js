@@ -1,4 +1,5 @@
 import prisma from '../config/db.js'
+import { roundMoney, saleOrderWhere } from './salesRules.js'
 
 /**
  * Returns YYYY-MM-DD in Africa/Mogadishu (UTC+3)
@@ -56,21 +57,18 @@ export async function autoCloseExpiredSessions(now = new Date()) {
 
       if (!shouldAutoClose) continue
 
-      const agg = await prisma.order.aggregate({
-        where: {
-          sessionId: session.id,
-          status: { not: 'cancelled' },
-        },
-        _sum: { total: true },
-        _count: { id: true },
-      })
+      // Same rules as a manual close: sales = served + paid, orders = not cancelled.
+      const [sales, orderCount] = await Promise.all([
+        prisma.order.aggregate({ where: saleOrderWhere({ sessionId: session.id }), _sum: { total: true } }),
+        prisma.order.count({ where: { sessionId: session.id, status: { not: 'cancelled' } } }),
+      ])
 
       const updated = await prisma.pos_session.update({
         where: { id: session.id },
         data: {
           status: 'CLOSED',
-          totalSales: agg._sum.total || 0,
-          totalOrders: agg._count.id || 0,
+          totalSales: roundMoney(sales._sum.total || 0),
+          totalOrders: orderCount,
           notes: (session.notes ? session.notes + '\n' : '') + `[Auto-Closed at 4:00 AM on ${new Date().toISOString()}]`,
         },
       })

@@ -584,15 +584,35 @@ export const createPayment = async (req, res) => {
 }
 
 //  GET ALL PAYMENTS  
+// ?limit= (default 200, max 1000) &page= &status=
 export const getAllPayments = async (req, res) => {
-  const payments = await prisma.payment.findMany({
-    include: {
-      order: { include: { table: true, customer: true } }
-    },
-    orderBy: { createdAt: 'desc' }
-  })
-
-  res.json({ success: true, data: payments })
+  try {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000)
+    const page = Math.max(Number(req.query.page) || 1, 1)
+    const where = req.query.status ? { status: String(req.query.status) } : {}
+    const [total, payments] = await Promise.all([
+      prisma.payment.count({ where }),
+      prisma.payment.findMany({
+        where,
+        include: {
+          order: {
+            select: {
+              id: true, orderNumber: true, status: true, total: true, orderType: true, source: true,
+              customerName: true, customerPhone: true, businessDate: true, createdAt: true,
+              table: { select: { id: true, number: true } },
+              customer: { select: { id: true, name: true, phone: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        skip: (page - 1) * limit,
+      }),
+    ])
+    res.json({ success: true, total, page, totalPages: Math.ceil(total / limit) || 1, data: payments })
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message })
+  }
 }
 
 //  GET PAYMENT BY ID
@@ -641,10 +661,32 @@ export const getPaymentByOrderId = async (req, res) => {
 }
 
 //  UPDATE PAYMENT STATUS (ADMIN)
+const PAYMENT_STATUSES = ['pending', 'paid', 'failed', 'refunded']
+
+/** A payment whose order is already in the books must be handled by cancelling the order. */
+async function assertPaymentEditable(paymentId) {
+  const existing = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    include: { order: { select: { accountingStatus: true } } },
+  })
+  if (!existing) return { error: 404, message: 'Payment not found' }
+  if (existing.order?.accountingStatus === 'posted') {
+    return { error: 409, message: 'Order-kan accounting-ka ayuu galay. Cancel garee order-ka si lacagta loo celiyo (reversal).' }
+  }
+  return { existing }
+}
+
 export const updatePaymentStatus = async (req, res) => {
   try {
+    const id = Number(req.params.id)
+    if (!PAYMENT_STATUSES.includes(req.body.status)) {
+      return res.status(400).json({ success: false, message: `Invalid payment status. Allowed: ${PAYMENT_STATUSES.join(', ')}` })
+    }
+    const check = await assertPaymentEditable(id)
+    if (check.error) return res.status(check.error).json({ success: false, message: check.message })
+
     const payment = await prisma.payment.update({
-      where: { id: Number(req.params.id) },
+      where: { id },
       data: {
         status: req.body.status,
         paidAt: req.body.status === 'paid' ? new Date() : null
@@ -664,9 +706,13 @@ export const updatePaymentStatus = async (req, res) => {
 
 //  DELETE PAYMENT
 export const deletePayment = async (req, res) => {
-  await prisma.payment.delete({
-    where: { id: Number(req.params.id) }
-  })
-
-  res.json({ success: true })
+  try {
+    const id = Number(req.params.id)
+    const check = await assertPaymentEditable(id)
+    if (check.error) return res.status(check.error).json({ success: false, message: check.message })
+    await prisma.payment.delete({ where: { id } })
+    res.json({ success: true })
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message })
+  }
 }

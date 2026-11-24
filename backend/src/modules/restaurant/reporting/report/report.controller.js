@@ -1,6 +1,7 @@
 import prisma from '../../../../config/db.js'
 import { createResponseCache } from '../../../../utils/responseCache.js'
 import { addDays, businessDateKey, dateFromKey, businessWindow, formatDateKey } from '../../../../utils/businessDay.js'
+import { OPEN_ORDER_STATUSES, SALE_ORDER_STATUSES, isSaleOrder, saleOrderWhere, salePaymentWhere } from '../../../../utils/salesRules.js'
 
 const reportCache = createResponseCache(90 * 1000)
 
@@ -25,7 +26,8 @@ function centsToMoney(cents) {
   return Math.round(cents) / 100
 }
 const WEEKLY_TTL_MS = 2 * 60 * 1000
-const completedSaleStatuses = ['served', 'completed', 'paid']
+// Every report uses the shared sale rule: served/completed + payment paid (utils/salesRules.js).
+const byBusinessDate = (dateRange) => (dateRange ? { businessDate: dateRange } : {})
 
 function reportCacheKey(prefix, query = {}) {
   const parts = [prefix]
@@ -42,10 +44,7 @@ export const clearReportCache = () => {
 async function fetchDashboardSummaryData(query) {
   const dateRange = parseDateRange(query)
 
-  const orderWhere = {
-    ...(dateRange ? { businessDate: dateRange } : {}),
-    status: { in: completedSaleStatuses },
-  }
+  const orderWhere = saleOrderWhere(byBusinessDate(dateRange))
 
   const [
     orderStats,
@@ -55,6 +54,7 @@ async function fetchDashboardSummaryData(query) {
     paidPaymentsCount,
     pendingOrdersCount,
     cancelledOrdersCount,
+    unpaidServedCount,
   ] = await Promise.all([
     prisma.order.aggregate({
       where: orderWhere,
@@ -64,28 +64,24 @@ async function fetchDashboardSummaryData(query) {
     prisma.customers.count(),
     prisma.table.count(),
     prisma.payment.aggregate({
-      where: {
-        status: 'paid',
-        ...(dateRange ? { order: { businessDate: dateRange } } : {}),
-      },
+      where: salePaymentWhere(byBusinessDate(dateRange)),
       _sum: { amount: true },
     }),
     prisma.payment.count({
-      where: {
-        status: 'paid',
-        ...(dateRange ? { order: { businessDate: dateRange } } : {}),
-      },
+      where: salePaymentWhere(byBusinessDate(dateRange)),
     }),
     prisma.order.count({
-      where: {
-        ...(dateRange ? { businessDate: dateRange } : {}),
-        status: { in: ['pending', 'preparing', 'held'] },
-      },
+      where: { ...byBusinessDate(dateRange), status: { in: OPEN_ORDER_STATUSES } },
     }),
     prisma.order.count({
+      where: { ...byBusinessDate(dateRange), status: 'cancelled' },
+    }),
+    // Served but money not collected: NOT revenue, shown as a warning.
+    prisma.order.count({
       where: {
-        ...(dateRange ? { businessDate: dateRange } : {}),
-        status: 'cancelled',
+        ...byBusinessDate(dateRange),
+        status: { in: SALE_ORDER_STATUSES },
+        OR: [{ payment: { is: null } }, { payment: { is: { status: { not: 'paid' } } } }],
       },
     }),
   ])
@@ -104,6 +100,7 @@ async function fetchDashboardSummaryData(query) {
     totalPendingPayments: pendingOrdersCount, // backward compatibility for UI
     totalPendingOrders: pendingOrdersCount,
     totalCancelledOrders: cancelledOrdersCount,
+    totalUnpaidServedOrders: unpaidServedCount,
     totalPaidRevenue: Number((paidPaymentsAgg._sum.amount || 0).toFixed(2)),
     totalRevenue, // Exactly matches order total sales
     totalVat,
@@ -131,10 +128,7 @@ async function fetchWeeklyAnalyticsData() {
   }
 
   const orders = await prisma.order.findMany({
-    where: {
-      status: { in: completedSaleStatuses },
-      businessDate: { gte: dateFromKey(startKey), lte: dateFromKey(endKey) },
-    },
+    where: saleOrderWhere({ businessDate: { gte: dateFromKey(startKey), lte: dateFromKey(endKey) } }),
     select: {
       total: true,
       businessDate: true,
@@ -287,10 +281,7 @@ export const getRevenueReport = async (req, res) => {
     const dateRange = parseDateRange(req.query)
 
     const payments = await prisma.payment.findMany({
-      where: {
-        status: 'paid',
-        ...(dateRange ? { order: { businessDate: dateRange } } : {})
-      },
+      where: salePaymentWhere(byBusinessDate(dateRange)),
       orderBy: {
         paidAt: 'desc'
       },
@@ -356,7 +347,7 @@ export const getTopSellingItems = async (req, res) => {
       },
       where: {
         menuitem: { isSellable: true },
-        ...(dateRange ? { order: { businessDate: dateRange } } : {}),
+        order: { is: saleOrderWhere(byBusinessDate(dateRange)) },
       },
       orderBy: {
         _sum: {
@@ -422,11 +413,7 @@ export const getTablePerformanceReport = async (req, res) => {
       _sum: {
         total: true
       },
-      where: dateRange
-        ? {
-            businessDate: dateRange
-          }
-        : {},
+      where: saleOrderWhere({ ...byBusinessDate(dateRange), tableId: { not: null } }),
       orderBy: {
         _sum: {
           total: 'desc'
@@ -490,28 +477,6 @@ function formatPaymentMethodLabel(method, providerName) {
   return m.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
-// SESSIONS LIST — used by frontend filter dropdowns
-export const getSessionsList = async (req, res) => {
-  try {
-    const sessions = await prisma.pos_session.findMany({
-      orderBy: { startTime: 'desc' },
-      take: 200,
-      select: {
-        id: true,
-        sessionDate: true,
-        startTime: true,
-        endTime: true,
-        status: true,
-        openedBy: { select: { fullName: true, username: true } },
-      },
-    })
-    return res.status(200).json({ success: true, data: sessions })
-  } catch (error) {
-    console.error('getSessionsList Error:', error)
-    return res.status(500).json({ success: false, message: error.message })
-  }
-}
-
 // DAILY REPORT (TODAY'S REPORT - Comprehensive Sales & Wixii la gatay)
 export const getDailyReport = async (req, res) => {
   try {
@@ -523,8 +488,6 @@ export const getDailyReport = async (req, res) => {
     const targetDateKey = (queryDate && /^\d{4}-\d{2}-\d{2}$/.test(queryDate))
       ? queryDate
       : (formatDateKey(day) || businessDateKey(new Date()))
-
-    const completedSaleStatuses = ['paid', 'served', 'completed']
 
     // If filtering by session, look up the session to use its time window
     let sessionInfo = null
@@ -556,7 +519,8 @@ export const getDailyReport = async (req, res) => {
           include: {
             menuitem: {
               include: {
-                category: true
+                // name only – category.imageUrl is a large base64 image
+                category: { select: { id: true, name: true } }
               }
             }
           }
@@ -565,9 +529,11 @@ export const getDailyReport = async (req, res) => {
       orderBy: { createdAt: 'desc' }
     })
 
-    const completedOrders = orders.filter(o => completedSaleStatuses.includes(o.status))
+    // Sale = served/completed + paid. Served-but-unpaid orders are listed separately, never counted as revenue.
+    const completedOrders = orders.filter(isSaleOrder)
+    const unpaidServedOrders = orders.filter(o => SALE_ORDER_STATUSES.includes(o.status) && !isSaleOrder(o))
     const cancelledOrders = orders.filter(o => o.status === 'cancelled')
-    const pendingOrders = orders.filter(o => ['pending', 'preparing', 'ready', 'held'].includes(o.status))
+    const pendingOrders = orders.filter(o => OPEN_ORDER_STATUSES.includes(o.status))
 
     const totalOrders = orders.length
     const totalCompleted = completedOrders.length
@@ -708,6 +674,9 @@ export const getDailyReport = async (req, res) => {
       discountAmount: o.discountAmount,
       total: o.total,
       paymentMethod: o.payment?.method || null,
+      paymentStatus: o.payment?.status || 'unpaid',
+      isSale: isSaleOrder(o),
+      accountingStatus: o.accountingStatus,
       paymentProvider: o.payment?.providerName || null,
       itemCount: (o.orderitem || []).reduce((acc, it) => acc + (Number(it.quantity) || 0), 0),
       itemsSummary: (o.orderitem || []).map(it => `${it.quantity}x ${it.menuitem?.name || 'Item'}`).join(', ')
@@ -731,11 +700,13 @@ export const getDailyReport = async (req, res) => {
           completedOrders: totalCompleted,
           cancelledOrders: totalCancelled,
           pendingOrders: totalPending,
-          totalRevenue,
-          totalSubTotal,
-          totalTax,
-          totalDiscount,
-          averageOrderValue,
+          unpaidServedOrders: unpaidServedOrders.length,
+          unpaidServedAmount: Number(unpaidServedOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0).toFixed(2)),
+          totalRevenue: Number(totalRevenue.toFixed(2)),
+          totalSubTotal: Number(totalSubTotal.toFixed(2)),
+          totalTax: Number(totalTax.toFixed(2)),
+          totalDiscount: Number(totalDiscount.toFixed(2)),
+          averageOrderValue: Number(averageOrderValue.toFixed(2)),
           totalItemsSold
         },
         itemsSold,
@@ -756,6 +727,28 @@ export const getDailyReport = async (req, res) => {
   }
 }
 
+// SESSIONS LIST — used by frontend filter dropdowns
+export const getSessionsList = async (req, res) => {
+  try {
+    const sessions = await prisma.pos_session.findMany({
+      orderBy: { startTime: 'desc' },
+      take: 200,
+      select: {
+        id: true,
+        sessionDate: true,
+        startTime: true,
+        endTime: true,
+        status: true,
+        openedBy: { select: { fullName: true, username: true } },
+      },
+    })
+    return res.status(200).json({ success: true, data: sessions })
+  } catch (error) {
+    console.error('getSessionsList Error:', error)
+    return res.status(500).json({ success: false, message: error.message })
+  }
+}
+
 // MONTHLY REPORT
 export const getMonthlyReport = async (req, res) => {
   try {
@@ -764,44 +757,20 @@ export const getMonthlyReport = async (req, res) => {
 
     const [ordersCount, payments, topItems] = await Promise.all([
       prisma.order.count({
-        where: {
-          businessDate: {
-            gte: start,
-            lte: end
-          }
-        }
+        where: saleOrderWhere({ businessDate: { gte: start, lte: end } }),
       }),
-      prisma.payment.findMany({
-        where: {
-          status: 'paid',
-          order: {
-            businessDate: {
-              gte: start,
-              lte: end
-            }
-          }
-        },
-        include: {
-          order: {
-            include: {
-              table: true,
-              customer: true
-            }
-          }
-        }
+      prisma.payment.aggregate({
+        where: salePaymentWhere({ businessDate: { gte: start, lte: end } }),
+        _sum: { amount: true },
+        _count: { id: true },
       }),
-      prisma.orderItem.groupBy({
+      prisma.orderitem.groupBy({
         by: ['menuItemId'],
         _sum: {
           quantity: true
         },
         where: {
-          order: {
-            businessDate: {
-              gte: start,
-              lte: end
-            }
-          }
+          order: { is: saleOrderWhere({ businessDate: { gte: start, lte: end } }) },
         },
         orderBy: {
           _sum: {
@@ -812,7 +781,7 @@ export const getMonthlyReport = async (req, res) => {
       })
     ])
 
-    const revenue = payments.reduce((sum, item) => sum + item.amount, 0)
+    const revenue = Number((payments._sum.amount || 0).toFixed(2))
 
     return res.status(200).json({
       success: true,
@@ -822,7 +791,7 @@ export const getMonthlyReport = async (req, res) => {
         year: start.getFullYear(),
         totalOrders: ordersCount,
         totalRevenue: revenue,
-        totalPaidPayments: payments.length,
+        totalPaidPayments: payments._count.id,
         topItems
       }
     })
@@ -839,56 +808,37 @@ export const getMonthlyReport = async (req, res) => {
 // STAFF PERFORMANCE REPORT
 export const getStaffPerformanceReport = async (req, res) => {
   try {
-    const logs = await prisma.auditlog.findMany({
-      where: {
-        userId: {
-          not: null
-        }
-      },
-      include: {
-        user: {
-          include: {
-            role: true
-          }
-        }
-      },
-      orderBy: {
-        createdAt: 'desc'
-      }
+    const grouped = await prisma.auditlog.groupBy({
+      by: ['userId', 'action'],
+      where: { userId: { not: null } },
+      _count: { _all: true },
     })
+    const users = await prisma.user.findMany({
+      where: { id: { in: [...new Set(grouped.map((g) => g.userId))] } },
+      select: { id: true, fullName: true, email: true, role: { select: { name: true } } },
+    })
+    const userById = new Map(users.map((u) => [u.id, u]))
 
     const performanceMap = {}
-
-    for (const log of logs) {
-      if (!log.user) continue
-
-      const key = log.user.id
-
-      if (!performanceMap[key]) {
-        performanceMap[key] = {
-          userId: log.user.id,
-          fullName: log.user.fullName,
-          email: log.user.email,
-          role: log.user.role?.name || null,
+    for (const row of grouped) {
+      const user = userById.get(row.userId)
+      if (!user) continue
+      if (!performanceMap[user.id]) {
+        performanceMap[user.id] = {
+          userId: user.id,
+          fullName: user.fullName,
+          email: user.email,
+          role: user.role?.name || null,
           totalActions: 0,
-          actions: {}
+          actions: {},
         }
       }
-
-      performanceMap[key].totalActions += 1
-
-      if (!performanceMap[key].actions[log.action]) {
-        performanceMap[key].actions[log.action] = 0
-      }
-
-      performanceMap[key].actions[log.action] += 1
+      performanceMap[user.id].totalActions += row._count._all
+      performanceMap[user.id].actions[row.action] = row._count._all
     }
 
-    return res.status(200).json({
-      success: true,
-      count: Object.keys(performanceMap).length,
-      data: Object.values(performanceMap)
-    })
+    const data = Object.values(performanceMap).sort((a, b) => b.totalActions - a.totalActions)
+    return res.status(200).json({ success: true, count: data.length, data })
   } catch (error) {
     console.error('Get Staff Performance Report Error:', error)
     return res.status(500).json({
@@ -905,29 +855,30 @@ export const getFinanceReport = async (req, res) => {
     const dateRange = parseDateRange(req.query)
 
     const payments = await prisma.payment.findMany({
-      where: {
-        status: 'paid',
-        ...(dateRange ? { order: { businessDate: dateRange } } : {})
-      },
-      include: {
+      where: salePaymentWhere(byBusinessDate(dateRange)),
+      select: {
+        orderId: true,
+        amount: true,
+        method: true,
+        providerName: true,
+        paidAt: true,
         order: {
-          include: {
+          select: {
+            source: true,
+            taxAmount: true,
             orderitem: {
               where: { menuitem: { isSellable: true } },
-              include: {
-                menuitem: {
-                  select: {
-                    id: true,
-                    name: true,
-                    costPrice: true,
-                    price: true
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+              select: {
+                id: true,
+                quantity: true,
+                unitPrice: true,
+                tax: true,
+                menuitem: { select: { id: true, name: true, costPrice: true } },
+              },
+            },
+          },
+        },
+      },
     })
 
     let totalRevenue = 0
@@ -1054,10 +1005,7 @@ export const getOrdersReport = async (req, res) => {
       ? { sessionId }
       : (dateRange ? { businessDate: dateRange } : {})
 
-    const orderWhere = {
-      ...baseFilter,
-      status: { in: completedSaleStatuses },
-    }
+    const orderWhere = saleOrderWhere(baseFilter)
 
     const cancelledWhere = {
       ...baseFilter,
@@ -1074,7 +1022,8 @@ export const getOrdersReport = async (req, res) => {
             include: {
               menuitem: {
                 include: {
-                  category: true,
+                  // name only – category.imageUrl is a large base64 image
+                  category: { select: { id: true, name: true } },
                 },
               },
             },
@@ -1177,11 +1126,19 @@ export const getOrdersReport = async (req, res) => {
       .sort((a, b) => b.totalAmount - a.totalAmount)
 
     const totalOrders = stats._count.id || orders.length
-    const totalAmount = centsToMoney(categorySales.reduce((sum, cat) => sum + Math.round(cat.totalAmount * 100), 0))
-    const totalVat = centsToMoney(categorySales.reduce((sum, cat) => sum + Math.round(cat.totalVat * 100), 0))
-    const totalSubTotal = centsToMoney(categorySales.reduce((sum, cat) => sum + Math.round(cat.totalNet * 100), 0))
+    const totalAmount = stats._sum.total != null
+      ? Number(stats._sum.total.toFixed(2))
+      : centsToMoney(categorySales.reduce((sum, cat) => sum + Math.round(cat.totalAmount * 100), 0))
+    const totalVat = stats._sum.taxAmount != null
+      ? Number(stats._sum.taxAmount.toFixed(2))
+      : centsToMoney(categorySales.reduce((sum, cat) => sum + Math.round(cat.totalVat * 100), 0))
+    const totalSubTotal = stats._sum.subTotal != null
+      ? Number(stats._sum.subTotal.toFixed(2))
+      : centsToMoney(categorySales.reduce((sum, cat) => sum + Math.round(cat.totalNet * 100), 0))
     const totalDiscount = Number((stats._sum.discountAmount || 0).toFixed(2))
-    const totalNet = totalSubTotal
+    const totalNet = stats._sum.total != null
+      ? Number(((stats._sum.total || 0) - (stats._sum.taxAmount || 0)).toFixed(2))
+      : totalSubTotal
 
     // Top 5 Sales items by total sales revenue
     const allItemsList = []
@@ -1251,7 +1208,7 @@ export const getClientsReport = async (req, res) => {
     const customers = await prisma.customers.findMany({
       include: {
         order: {
-          where: dateRange ? { businessDate: dateRange } : {},
+          where: saleOrderWhere(byBusinessDate(dateRange)),
           select: { total: true, source: true, createdAt: true }
         }
       }

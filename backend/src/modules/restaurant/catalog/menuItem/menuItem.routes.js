@@ -46,7 +46,7 @@ router.get('/all', getAllMenuItems)
 router.get('/category/:categoryId', getMenuItemsByCategory)
 
 // Update menu item
-router.patch('/:id', updateMenuItem)
+router.patch('/:id', protect, checkPermission('/menus', 'canEdit'), updateMenuItem)
 
 // Delete menu item
 router.delete('/:id', protect, checkPermission('/menus', 'canDelete'), deleteMenuItem)

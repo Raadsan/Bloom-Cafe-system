@@ -1,744 +1,3 @@
-// import prisma from '../../../../config/db.js'
-
-// // CREATE ORDER (STAFF)
-// export const createOrder = async (req, res) => {
-//   try {
-//     const { tableId, customerName, customerPhone, notes, items } = req.body
-
-//     if (!tableId || !items || !Array.isArray(items) || items.length === 0) {
-//       return res.status(400).json({
-//         success: false,
-//         message: 'tableId and items are required'
-//       })
-//     }
-
-//     const table = await prisma.table.findUnique({
-//       where: { id: Number(tableId) }
-//     })
-
-//     if (!table) {
-//       return res.status(404).json({
-//         success: false,
-//         message: 'Table not found'
-//       })
-//     }
-
-//     let total = 0
-//     const orderItemsData = []
-
-//     for (const item of items) {
-//       const menuItem = await prisma.menuItem.findUnique({
-//         where: { id: Number(item.menuItemId) }
-//       })
-
-//       if (!menuItem) {
-//         return res.status(404).json({
-//           success: false,
-//           message: `Menu item with id ${item.menuItemId} not found`
-//         })
-//       }
-
-//       if (!menuItem.isAvailable) {
-//         return res.status(400).json({
-//           success: false,
-//           message: `${menuItem.name} is not available`
-//         })
-//       }
-
-//       const quantity = Number(item.quantity) || 1
-//       const unitPrice = menuItem.price
-
-//       total += quantity * unitPrice
-
-//       orderItemsData.push({
-//         menuItemId: menuItem.id,
-//         quantity,
-//         unitPrice
-//       })
-//     }
-
-//     let customer = null
-
-//     if (customerName && customerPhone) {
-//       customer = await prisma.customer.findUnique({
-//         where: { phone: customerPhone.trim() }
-//       })
-
-//       if (!customer) {
-//         customer = await prisma.customer.create({
-//           data: {
-//             fullName: customerName.trim(),
-//             phone: customerPhone.trim()
-//           }
-//         })
-//       } else {
-//         customer = await prisma.customer.update({
-//           where: { id: customer.id },
-//           data: {
-//             fullName: customerName.trim()
-//           }
-//         })
-//       }
-//     }
-
-//     const order = await prisma.order.create({
-//       data: {
-//         tableId: Number(tableId),
-//         customerId: customer ? customer.id : null,
-//         customerName: customerName || null,
-//         customerPhone: customerPhone || null,
-//         notes: notes || null,
-//         total,
-//         status: 'pending',
-//         items: {
-//           create: orderItemsData
-//         }
-//       },
-//       include: {
-//         table: true,
-//         customer: true,
-//         items: {
-//           include: {
-//             menuItem: true
-//           }
-//         }
-//       }
-//     })
-
-//     await prisma.table.update({
-//       where: { id: Number(tableId) },
-//       data: {
-//         status: 'occupied'
-//       }
-//     })
-
-//     res.status(201).json({
-//       success: true,
-//       message: 'Order created successfully',
-//       data: order
-//     })
-//   } catch (error) {
-//     console.error('Create Order Error:', error)
-//     res.status(500).json({
-//       success: false,
-//       message: 'Failed to create order',
-//       error: error.message
-//     })
-//   }
-// }
-// // GET ALL ORDERS
-// export const getAllOrders = async (req, res) => {
-//   try {
-//     const orders = await prisma.order.findMany({
-//       include: {
-//         table: true,
-//         customer: true,
-//         items: {
-//           include: {
-//             menuItem: true
-//           }
-//         }
-//       },
-//       orderBy: {
-//         createdAt: 'desc'
-//       }
-//     })
-
-//     res.status(200).json({
-//       success: true,
-//       count: orders.length,
-//       data: orders
-//     })
-//   } catch (error) {
-//     console.error('Get Orders Error:', error)
-//     res.status(500).json({
-//       success: false,
-//       message: 'Failed to fetch orders',
-//       error: error.message
-//     })
-//   }
-// }
-
-// // GET ORDER BY ID
-// export const getOrderById = async (req, res) => {
-//   try {
-//     const { id } = req.params
-//     const orderId = parseInt(id)
-
-//     if (isNaN(orderId)) {
-//       return res.status(400).json({
-//         success: false,
-//         message: 'Invalid order id'
-//       })
-//     }
-
-//     const order = await prisma.order.findUnique({
-//       where: { id: orderId },
-//       include: {
-//         table: true,
-//         customer: true,
-//         items: {
-//           include: {
-//             menuItem: true
-//           }
-//         }
-//       }
-//     })
-
-//     if (!order) {
-//       return res.status(404).json({
-//         success: false,
-//         message: 'Order not found'
-//       })
-//     }
-
-//     res.status(200).json({
-//       success: true,
-//       data: order
-//     })
-//   } catch (error) {
-//     console.error('Get Order By Id Error:', error)
-//     res.status(500).json({
-//       success: false,
-//       message: 'Failed to fetch order',
-//       error: error.message
-//     })
-//   }
-// }
-
-// // UPDATE ORDER STATUS
-// // export const updateOrderStatus = async (req, res) => {
-// //   try {
-// //     const { id } = req.params
-// //     const { status } = req.body
-
-// //     const orderId = parseInt(id)
-
-// //     if (isNaN(orderId)) {
-// //       return res.status(400).json({
-// //         success: false,
-// //         message: 'Invalid order id'
-// //       })
-// //     }
-
-// //     const allowedStatuses = ['pending', 'preparing', 'ready', 'served', 'cancelled']
-
-// //     if (!status || !allowedStatuses.includes(status)) {
-// //       return res.status(400).json({
-// //         success: false,
-// //         message: 'Invalid status. Allowed: pending, preparing, ready, served, cancelled'
-// //       })
-// //     }
-
-// //     const existingOrder = await prisma.order.findUnique({
-// //       where: { id: orderId }
-// //     })
-
-// //     if (!existingOrder) {
-// //       return res.status(404).json({
-// //         success: false,
-// //         message: 'Order not found'
-// //       })
-// //     }
-
-// //     const updatedOrder = await prisma.order.update({
-// //       where: { id: orderId },
-// //       data: { status },
-// //       include: {
-// //         table: true,
-// //         customer: true,
-// //         items: {
-// //           include: {
-// //             menuItem: true
-// //           }
-// //         }
-// //       }
-// //     })
-
-// //     if (status === 'served' || status === 'cancelled') {
-// //       const tableOrders = await prisma.order.findMany({
-// //         where: {
-// //           tableId: existingOrder.tableId,
-// //           status: {
-// //             in: ['pending', 'preparing', 'ready']
-// //           }
-// //         }
-// //       })
-
-// //       if (tableOrders.length === 0) {
-// //         await prisma.table.update({
-// //           where: { id: existingOrder.tableId },
-// //           data: { status: 'available' }
-// //         })
-// //       }
-// //     }
-
-// //     res.status(200).json({
-// //       success: true,
-// //       message: 'Order status updated successfully',
-// //       data: updatedOrder
-// //     })
-// //   } catch (error) {
-// //     console.error('Update Order Status Error:', error)
-// //     res.status(500).json({
-// //       success: false,
-// //       message: 'Failed to update order status',
-// //       error: error.message
-// //     })
-// //   }
-// // }
-
-// // DELETE ORDER
-// export const deleteOrder = async (req, res) => {
-//   try {
-//     const { id } = req.params
-//     const orderId = parseInt(id)
-
-//     if (isNaN(orderId)) {
-//       return res.status(400).json({
-//         success: false,
-//         message: 'Invalid order id'
-//       })
-//     }
-
-//     const existingOrder = await prisma.order.findUnique({
-//       where: { id: orderId },
-//       include: {
-//         items: true
-//       }
-//     })
-
-//     if (!existingOrder) {
-//       return res.status(404).json({
-//         success: false,
-//         message: 'Order not found'
-//       })
-//     }
-
-//     await prisma.orderItem.deleteMany({
-//       where: { orderId }
-//     })
-
-//     await prisma.order.delete({
-//       where: { id: orderId }
-//     })
-
-//     const remainingOrders = await prisma.order.findMany({
-//       where: {
-//         tableId: existingOrder.tableId,
-//         status: {
-//           in: ['pending', 'preparing', 'ready']
-//         }
-//       }
-//     })
-
-//     if (remainingOrders.length === 0) {
-//       await prisma.table.update({
-//         where: { id: existingOrder.tableId },
-//         data: { status: 'available' }
-//       })
-//     }
-
-//     res.status(200).json({
-//       success: true,
-//       message: 'Order deleted successfully'
-//     })
-//   } catch (error) {
-//     console.error('Delete Order Error:', error)
-//     res.status(500).json({
-//       success: false,
-//       message: 'Failed to delete order',
-//       error: error.message
-//     })
-//   }
-// }
-
-// // GET ORDERS BY TABLE
-// export const getOrdersByTable = async (req, res) => {
-//   try {
-//     const { tableId } = req.params
-//     const id = parseInt(tableId)
-
-//     if (isNaN(id)) {
-//       return res.status(400).json({
-//         success: false,
-//         message: 'Invalid table id'
-//       })
-//     }
-
-//     const orders = await prisma.order.findMany({
-//       where: {
-//         tableId: id
-//       },
-//       include: {
-//         table: true,
-//         customer: true,
-//         items: {
-//           include: {
-//             menuItem: true
-//           }
-//         }
-//       },
-//       orderBy: {
-//         createdAt: 'desc'
-//       }
-//     })
-
-//     res.status(200).json({
-//       success: true,
-//       count: orders.length,
-//       data: orders
-//     })
-//   } catch (error) {
-//     console.error('Get Orders By Table Error:', error)
-//     res.status(500).json({
-//       success: false,
-//       message: 'Failed to fetch orders by table',
-//       error: error.message
-//     })
-//   }
-// }
-
-// // CREATE PUBLIC ORDER (CUSTOMER)
-// export const createPublicOrder = async (req, res) => {
-//   try {
-//     const { tableId, items } = req.body
-
-//     if (!tableId || !items || !Array.isArray(items) || items.length === 0) {
-//       return res.status(400).json({
-//         success: false,
-//         message: "tableId and items are required"
-//       })
-//     }
-
-//     const result = await prisma.$transaction(async (tx) => {
-
-//       // 1. CHECK TABLE
-//       const table = await tx.table.findUnique({
-//         where: { id: Number(tableId) }
-//       })
-
-//       if (!table) {
-//         throw new Error("Table not found")
-//       }
-
-//       let total = 0
-//       const orderItemsData = []
-
-//       // 2. VALIDATE MENU ITEMS + CALCULATE TOTAL
-//       for (const item of items) {
-//         const menuItem = await tx.menuItem.findUnique({
-//           where: { id: Number(item.menuItemId) }
-//         })
-
-//         if (!menuItem) {
-//           throw new Error(`Menu item ${item.menuItemId} not found`)
-//         }
-
-//         if (!menuItem.isAvailable) {
-//           throw new Error(`${menuItem.name} is not available`)
-//         }
-
-//         const quantity = Number(item.quantity) || 1
-//         const unitPrice = menuItem.price
-
-//         total += quantity * unitPrice
-
-//         orderItemsData.push({
-//           menuItemId: menuItem.id,
-//           quantity,
-//           unitPrice
-//         })
-//       }
-
-//       // 3. CREATE ORDER
-//       const order = await tx.order.create({
-//         data: {
-//           tableId: Number(tableId),
-//           total,
-//           status: "pending",
-//           items: {
-//             create: orderItemsData
-//           }
-//         },
-//         include: {
-//           items: true
-//         }
-//       })
-
-//       // 4. STOCK AUTO-DEDUCTION
-//       for (const item of orderItemsData) {
-
-//         const bomItems = await tx.menuItemBOM.findMany({
-//           where: { menuItemId: item.menuItemId }
-//         })
-
-//         for (const bom of bomItems) {
-
-//           const totalRequired = bom.quantity * item.quantity
-
-//           const ingredient = await tx.ingredient.findUnique({
-//             where: { id: bom.ingredientId }
-//           })
-
-//           if (!ingredient || ingredient.stockQuantity < totalRequired) {
-//             throw new Error(
-//               `Not enough stock for ingredient ID ${bom.ingredientId}`
-//             )
-//           }
-
-//           // UPDATE STOCK
-//           await tx.ingredient.update({
-//             where: { id: bom.ingredientId },
-//             data: {
-//               stockQuantity: {
-//                 decrement: totalRequired
-//               }
-//             }
-//           })
-
-//           // STOCK MOVEMENT LOG
-//           await tx.stockMovement.create({
-//             data: {
-//               ingredientId: bom.ingredientId,
-//               type: "out",
-//               quantity: totalRequired,
-//               note: `Auto deduction for order ${order.id}`
-//             }
-//           })
-//         }
-//       }
-
-//       // 5. UPDATE TABLE STATUS
-//       await tx.table.update({
-//         where: { id: Number(tableId) },
-//         data: { status: "occupied" }
-//       })
-
-//       return order
-//     })
-
-//     res.status(201).json({
-//       success: true,
-//       message: "Order created successfully with stock deduction",
-//       data: result
-//     })
-
-//   } catch (error) {
-//     console.error("Create Public Order Error:", error)
-
-//     res.status(500).json({
-//       success: false,
-//       message: error.message
-//     })
-//   }
-// }
-
-// // UPDATE ORDER STATUS
-// export const updateOrderStatus = async (req, res) => {
-//   try {
-//     const { id } = req.params
-//     const { status } = req.body
-
-//     const orderId = parseInt(id)
-
-//     if (isNaN(orderId)) {
-//       return res.status(400).json({
-//         success: false,
-//         message: 'Invalid order id'
-//       })
-//     }
-
-//     const allowedStatuses = ['pending', 'preparing', 'ready', 'served', 'cancelled']
-
-//     if (!status || !allowedStatuses.includes(status)) {
-//       return res.status(400).json({
-//         success: false,
-//         message: 'Invalid status. Allowed: pending, preparing, ready, served, cancelled'
-//       })
-//     }
-
-//     const existingOrder = await prisma.order.findUnique({
-//       where: { id: orderId },
-//       include: {
-//         table: true,
-//         customer: true,
-//         items: {
-//           include: {
-//             menuItem: true
-//           }
-//         }
-//       }
-//     })
-
-//     if (!existingOrder) {
-//       return res.status(404).json({
-//         success: false,
-//         message: 'Order not found'
-//       })
-//     }
-
-//     const updatedOrder = await prisma.order.update({
-//       where: { id: orderId },
-//       data: { status },
-//       include: {
-//         table: true,
-//         customer: true,
-//         items: {
-//           include: {
-//             menuItem: true
-//           }
-//         }
-//       }
-//     })
-
-//     // NOTIFICATIONS BY STATUS
-//     if (status === 'preparing') {
-//   await prisma.notification.createMany({
-//     data: [
-//       {
-//         title: 'Order Preparing',
-//         message: `Kitchen started preparing order for Table ${updatedOrder.table.number}`,
-//         role: 'admin',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Preparing',
-//         message: `Kitchen started preparing order for Table ${updatedOrder.table.number}`,
-//         role: 'manager',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Preparing',
-//         message: 'Kitchen is preparing your order',
-//         role: 'customer',
-//         orderId: updatedOrder.id,
-//         customerId: updatedOrder.customerId
-//       }
-//     ]
-//   })
-// }
-
-//     if (status === 'ready') {
-//   await prisma.notification.createMany({
-//     data: [
-//       {
-//         title: 'Order Ready',
-//         message: `Order for Table ${updatedOrder.table.number} is ready`,
-//         role: 'waiter',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Ready',
-//         message: `Order for Table ${updatedOrder.table.number} is ready`,
-//         role: 'admin',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Ready',
-//         message: `Order for Table ${updatedOrder.table.number} is ready`,
-//         role: 'manager',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Ready',
-//         message: 'Your order is ready',
-//         role: 'customer',
-//         orderId: updatedOrder.id,
-//         customerId: updatedOrder.customerId
-//       }
-//     ]
-//   })
-// }
-
-//     if (status === 'served') {
-//   await prisma.notification.createMany({
-//     data: [
-//       {
-//         title: 'Order Served',
-//         message: `Order for Table ${updatedOrder.table.number} has been served`,
-//         role: 'admin',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Served',
-//         message: `Order for Table ${updatedOrder.table.number} has been served`,
-//         role: 'manager',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Served',
-//         message: 'Your order has been served',
-//         role: 'customer',
-//         orderId: updatedOrder.id,
-//         customerId: updatedOrder.customerId
-//       }
-//     ]
-//   })
-// }
-
-//    if (status === 'cancelled') {
-//   await prisma.notification.createMany({
-//     data: [
-//       {
-//         title: 'Order Cancelled',
-//         message: `Order for Table ${updatedOrder.table.number} was cancelled`,
-//         role: 'admin',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Cancelled',
-//         message: `Order for Table ${updatedOrder.table.number} was cancelled`,
-//         role: 'manager',
-//         orderId: updatedOrder.id
-//       },
-//       {
-//         title: 'Order Cancelled',
-//         message: 'Your order was cancelled',
-//         role: 'customer',
-//         orderId: updatedOrder.id,
-//         customerId: updatedOrder.customerId
-//       }
-//     ]
-//   })
-// }
-
-//     // UPDATE TABLE STATUS IF ORDER FINISHED
-//     if (status === 'served' || status === 'cancelled') {
-//       const activeOrders = await prisma.order.findMany({
-//         where: {
-//           tableId: existingOrder.tableId,
-//           status: {
-//             in: ['pending', 'preparing', 'ready']
-//           }
-//         }
-//       })
-
-//       if (activeOrders.length === 0) {
-//         await prisma.table.update({
-//           where: { id: existingOrder.tableId },
-//           data: { status: 'available' }
-//         })
-//       }
-//     }
-
-//     res.status(200).json({
-//       success: true,
-//       message: 'Order status updated successfully',
-//       data: updatedOrder
-//     })
-//   } catch (error) {
-//     console.error('Update Order Status Error:', error)
-//     res.status(500).json({
-//       success: false,
-//       message: 'Failed to update order status',
-//       error: error.message
-//     })
-//   }
-// }
-
-
-
 import prisma from '../../../../config/db.js'
 import { emitOrderUpdate, emitPaymentSuccess } from '../../../../utils/socketEvents.js'
 import { notifyNewOrder, notifyOrderReady, notifyCustomerOrderStatus } from '../../../../utils/orderNotifications.js'
@@ -748,7 +7,8 @@ import { clearTablesCache } from '../../operations/table/table.controller.js'
 import { clearReportCache } from '../../reporting/report/report.controller.js'
 import { buildOrderItemsPayload } from '../../../../utils/compositeMenuHelper.js'
 import { upsertCustomerByPhone } from '../../../shared/customers/customer.service.js'
-import { processCompletedPOSOrderSafely } from '../../../accounting/services/posOrderAccounting.service.js'
+import { processCompletedPOSOrderSafely, reversePOSOrderAccounting } from '../../../accounting/services/posOrderAccounting.service.js'
+import { ALL_ORDER_STATUSES, SALE_ORDER_STATUSES, computeOrderTotals } from '../../../../utils/salesRules.js'
 import { businessWindow, resolveBusinessDate } from '../../../../utils/businessDay.js'
 import { getActiveSession } from '../../../../utils/sessionHelper.js'
 
@@ -874,14 +134,10 @@ export const createOrder = async (req, res) => {
       }
     }
 
-    let subTotal = 0
-    let taxAmount = 0
     const priced = await buildOrderItemsPayload(items, prisma)
     if (priced.error) {
       return res.status(400).json({ success: false, message: priced.error })
     }
-    subTotal = priced.subTotal
-    taxAmount = priced.taxAmount
     const orderItemsData = priced.orderItemsData
     const itemNotes = priced.itemNotes || []
 
@@ -891,9 +147,16 @@ export const createOrder = async (req, res) => {
       customer = await upsertCustomerByPhone({ name: customerName.trim(), phone: customerPhone.trim() })
     }
 
-    const discountAmount = Math.max(0, Number(discountAmountInput) || 0)
+    const { subTotal, taxAmount, discountAmount, total: orderTotal } = computeOrderTotals({
+      subTotal: priced.subTotal,
+      taxAmount: priced.taxAmount,
+      discountAmount: discountAmountInput,
+    })
     const parsedDiscountValue = Math.max(0, Number(discountValue) || 0)
-    const orderTotal = Math.max(0, subTotal + taxAmount - discountAmount)
+    const requestedStatus = req.body.status || 'pending'
+    if (!ALL_ORDER_STATUSES.includes(requestedStatus) || SALE_ORDER_STATUSES.includes(requestedStatus)) {
+      return res.status(400).json({ success: false, message: `Invalid initial order status "${requestedStatus}"` })
+    }
     const createdAt = req.body.createdAt ? new Date(req.body.createdAt) : new Date()
 
     const isPosOrStaff = (req.body.source || 'pos') !== 'mobile'
@@ -927,7 +190,7 @@ export const createOrder = async (req, res) => {
         discountType: discountAmount > 0 ? (discountType || null) : null,
         discountValue: discountAmount > 0 ? parsedDiscountValue : 0,
         total: orderTotal,
-        status: req.body.status || 'pending',
+        status: requestedStatus,
         source: req.body.source || 'pos',
         createdAt,
         businessDate,
@@ -1032,16 +295,32 @@ export const createPosCheckout = async (req, res) => {
     if (priced.error) {
       return res.status(400).json({ success: false, message: priced.error })
     }
-    const { subTotal, taxAmount, orderItemsData, itemNotes = [] } = priced
+    const { orderItemsData, itemNotes = [] } = priced
 
     let customer = null
     if (customerName && customerPhone) {
       customer = await upsertCustomerByPhone({ name: customerName.trim(), phone: customerPhone.trim() })
     }
 
-    const discountAmount = Math.max(0, Number(discountAmountInput) || 0)
+    const { subTotal, taxAmount, discountAmount, total: orderTotal } = computeOrderTotals({
+      subTotal: priced.subTotal,
+      taxAmount: priced.taxAmount,
+      discountAmount: discountAmountInput,
+    })
     const parsedDiscountValue = Math.max(0, Number(discountValue) || 0)
-    const orderTotal = Math.max(0, subTotal + taxAmount - discountAmount)
+
+    // Session check BEFORE charging the customer's wallet: never take money
+    // for an order we are going to reject.
+    const paidCreatedAt = req.body.createdAt ? new Date(req.body.createdAt) : new Date()
+    const isPosOrStaff = (req.body.source || 'pos') !== 'mobile'
+    const activeSession = await getActiveSession(paidCreatedAt)
+    if (!activeSession && isPosOrStaff) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ma jiro Session furan. Waa inaad marka hore session furtaa si aad dalab u qaaddo!',
+        code: 'NO_ACTIVE_SESSION',
+      })
+    }
 
     const method = String(paymentMethod).toLowerCase()
     let phone = paymentPhone?.trim() || customerPhone?.trim() || null
@@ -1073,19 +352,6 @@ export const createPosCheckout = async (req, res) => {
           code: waafiResponse.responseCode,
         })
       }
-    }
-
-    const paidCreatedAt = req.body.createdAt ? new Date(req.body.createdAt) : new Date()
-
-    const isPosOrStaff = (req.body.source || 'pos') !== 'mobile'
-    const activeSession = await getActiveSession(paidCreatedAt)
-
-    if (!activeSession && isPosOrStaff) {
-      return res.status(403).json({
-        success: false,
-        message: 'Ma jiro Session furan. Waa inaad marka hore session furtaa si aad dalab u qaaddo!',
-        code: 'NO_ACTIVE_SESSION',
-      })
     }
 
     const paidBusinessDate = activeSession ? activeSession.sessionDate : await resolveBusinessDate(paidCreatedAt)
@@ -1195,13 +461,20 @@ export const updateOrderStatus = async (req, res) => {
     const { id } = req.params
     const { status } = req.body
 
+    if (!ALL_ORDER_STATUSES.includes(status)) {
+      return res.status(400).json({ success: false, message: `Invalid status "${status}". Allowed: ${ALL_ORDER_STATUSES.join(', ')}` })
+    }
+
     const order = await prisma.order.findUnique({
       where: { id: Number(id) },
-      include: { table: true, customer: true }
+      include: { table: true, customer: true, payment: true }
     })
 
     if (!order) {
-      return res.status(404).json({ success: false })
+      return res.status(404).json({ success: false, message: 'Order not found' })
+    }
+    if (order.status === 'cancelled' && status !== 'cancelled') {
+      return res.status(400).json({ success: false, message: 'A cancelled order cannot be re-opened. Create a new order instead.' })
     }
 
     const userRole = req.user?.role?.toLowerCase()
@@ -1251,9 +524,20 @@ export const updateOrderStatus = async (req, res) => {
       }
     })
 
-    if (status === 'served' || status === 'completed') {
+    if (SALE_ORDER_STATUSES.includes(status)) {
+      // Posts to accounting only if the payment is also paid (served + paid = sale).
       await processCompletedPOSOrderSafely(updatedOrder.id, 'order served')
     }
+
+    if (status === 'cancelled' && order.status !== 'cancelled') {
+      // Money already taken -> mark refunded and reverse the posted journal entry.
+      if (order.payment?.status === 'paid') {
+        await prisma.payment.update({ where: { id: order.payment.id }, data: { status: 'refunded' } })
+      }
+      await reversePOSOrderAccounting(updatedOrder.id, { reason: `Order #${updatedOrder.id} cancelled` })
+        .catch((err) => console.error(`POS accounting reversal failed for order ${updatedOrder.id}:`, err))
+    }
+    clearReportCache()
 
     /*
     await prisma.orderStatusHistory.create({
@@ -1313,25 +597,35 @@ export const updateOrder = async (req, res) => {
     }
 
     const existingOrder = await prisma.order.findUnique({
-      where: { id: orderId }
+      where: { id: orderId },
+      include: { payment: true },
     })
 
     if (!existingOrder) {
       return res.status(404).json({ success: false, message: 'Order not found' })
     }
 
+    // Paid / served / posted orders are financial records: editing their items
+    // would make reports, the cash drawer and accounting disagree.
+    if (existingOrder.payment?.status === 'paid' || existingOrder.accountingStatus === 'posted'
+      || SALE_ORDER_STATUSES.includes(existingOrder.status) || existingOrder.status === 'cancelled') {
+      return res.status(409).json({
+        success: false,
+        message: 'Order-kan lacag ayaa laga qaatay ama waa la xiray, wax lagama beddeli karo. Cancel garee oo order cusub samee.',
+      })
+    }
+
     const priced = await buildOrderItemsPayload(items, prisma)
     if (priced.error) {
       return res.status(400).json({ success: false, message: priced.error })
     }
-    const total = priced.subTotal + priced.taxAmount
+    const totals = computeOrderTotals({
+      subTotal: priced.subTotal,
+      taxAmount: priced.taxAmount,
+      discountAmount: existingOrder.discountAmount,
+    })
     const orderItemsData = priced.orderItemsData
     const itemNotes = priced.itemNotes || []
-
-    // Delete old items
-    await prisma.orderitem.deleteMany({
-      where: { orderId: orderId }
-    })
 
     // Update customer if needed
     let customer = null
@@ -1339,8 +633,10 @@ export const updateOrder = async (req, res) => {
       customer = await upsertCustomerByPhone({ name: customerName.trim(), phone: customerPhone.trim() })
     }
 
-    // Update order and create new items
-    const updatedOrder = await prisma.order.update({
+    // Replace items and totals atomically
+    const [, updatedOrder] = await prisma.$transaction([
+      prisma.orderitem.deleteMany({ where: { orderId } }),
+      prisma.order.update({
       where: { id: orderId },
       data: {
         orderType: type || existingOrder.orderType,
@@ -1350,13 +646,17 @@ export const updateOrder = async (req, res) => {
         customerName: customerName || existingOrder.customerName,
         customerPhone: customerPhone || existingOrder.customerPhone,
         notes: notes || existingOrder.notes,
-        total,
+        subTotal: totals.subTotal,
+        taxAmount: totals.taxAmount,
+        discountAmount: totals.discountAmount,
+        total: totals.total,
         orderitem: {
           create: orderItemsData
         }
       },
       include: orderListInclude,
-    })
+      }),
+    ])
 
     await saveOrderItemNotes(updatedOrder.id, itemNotes)
     emitOrderUpdate(updatedOrder)
@@ -1646,16 +946,30 @@ export const getOrderById = async (req, res) => {
  * 🔥 DELETE ORDER
  */
 export const deleteOrder = async (req, res) => {
-  const id = Number(req.params.id)
+  try {
+    const id = Number(req.params.id)
+    const order = await prisma.order.findUnique({ where: { id }, include: { payment: true } })
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' })
 
-  await prisma.orderitem.deleteMany({ where: { orderId: id } })
-  await prisma.order.delete({ where: { id } })
+    // Only open, unpaid orders may be deleted. Anything paid, served or posted is a
+    // financial record – cancel it instead (cancel refunds + reverses the journal).
+    if (order.payment?.status === 'paid' || order.journalEntryId || SALE_ORDER_STATUSES.includes(order.status)) {
+      return res.status(409).json({ success: false, message: 'Order-kan lacag ayaa laga qaatay ama accounting ayuu galay – tirtir ma noqon karo, cancel garee.' })
+    }
 
-  logAudit({ userId: req.user?.id, action: 'Deleted', entity: 'Order', entityId: id, description: `Deleted order #${id}` })
+    await prisma.$transaction([
+      prisma.payment.deleteMany({ where: { orderId: id } }),
+      prisma.orderitem.deleteMany({ where: { orderId: id } }),
+      prisma.order.delete({ where: { id } }),
+    ])
 
-  clearOrderListCache()
-
-  res.json({ success: true })
+    logAudit({ userId: req.user?.id, action: 'Deleted', entity: 'Order', entityId: id, description: `Deleted order #${id}` })
+    clearOrderListCache()
+    clearReportCache()
+    res.json({ success: true })
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message })
+  }
 }
 
 export const getOrdersByTable = async (req, res) => {
