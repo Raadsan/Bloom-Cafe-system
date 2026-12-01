@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import prisma from '../../../../config/db.js'
 import { createResponseCache } from '../../../../utils/responseCache.js'
 import { addDays, businessDateKey, dateFromKey, businessWindow, formatDateKey } from '../../../../utils/businessDay.js'
@@ -25,6 +26,26 @@ function lineSalesCents(unitPrice, quantity, taxRate) {
 function centsToMoney(cents) {
   return Math.round(cents) / 100
 }
+
+/**
+ * Rounds raw money values to cents so that the rounded values add up exactly
+ * to `targetCents` (largest-remainder method). Returns an array of cents.
+ */
+function allocateCents(rawValues, targetCents) {
+  const scaled = rawValues.map((v) => v * 100)
+  const floors = scaled.map((v) => Math.floor(v + 1e-9))
+  let remaining = targetCents - floors.reduce((s, v) => s + v, 0)
+  const order = scaled
+    .map((v, i) => ({ i, frac: v - floors[i] }))
+    .sort((a, b) => b.frac - a.frac)
+  const step = remaining >= 0 ? 1 : -1
+  for (let k = 0; remaining !== 0 && order.length; k++) {
+    const { i } = order[step > 0 ? k % order.length : order.length - 1 - (k % order.length)]
+    floors[i] += step
+    remaining -= step
+  }
+  return floors
+}
 const WEEKLY_TTL_MS = 2 * 60 * 1000
 // Every report uses the shared sale rule: served/completed + payment paid (utils/salesRules.js).
 const byBusinessDate = (dateRange) => (dateRange ? { businessDate: dateRange } : {})
@@ -43,48 +64,43 @@ export const clearReportCache = () => {
 
 async function fetchDashboardSummaryData(query) {
   const dateRange = parseDateRange(query)
+  const from = dateRange?.gte || null
+  const to = dateRange?.lte || null
 
-  const orderWhere = saleOrderWhere(byBusinessDate(dateRange))
+  // One round trip instead of eight (the database is remote: every query costs ~0.2–0.3 s).
+  // Sale = served/completed + paid; same numbers as the separate Prisma queries it replaces.
+  const [row] = await prisma.$queryRaw`
+    SELECT
+      SUM(s.isSale) AS saleCount,
+      SUM(CASE WHEN s.isSale = 1 THEN s.total ELSE 0 END) AS saleTotal,
+      SUM(CASE WHEN s.isSale = 1 THEN s.subTotal ELSE 0 END) AS saleSubTotal,
+      SUM(CASE WHEN s.isSale = 1 THEN s.taxAmount ELSE 0 END) AS saleTax,
+      SUM(CASE WHEN s.isSale = 1 THEN s.discountAmount ELSE 0 END) AS saleDiscount,
+      SUM(CASE WHEN s.isSale = 1 THEN s.payAmount ELSE 0 END) AS paidAmount,
+      SUM(s.status IN ('unpaid','pending','paid','preparing','ready','held')) AS openCount,
+      SUM(s.status = 'cancelled') AS cancelledCount,
+      SUM(s.status IN ('served','completed') AND s.isSale = 0) AS unpaidServedCount,
+      (SELECT COUNT(*) FROM customers) AS customerCount,
+      (SELECT COUNT(*) FROM \`table\`) AS tableCount
+    FROM (
+      SELECT o.status, o.total, o.subTotal, o.taxAmount, o.discountAmount, p.amount AS payAmount,
+             (o.status IN ('served','completed') AND COALESCE(p.status = 'paid', 0)) AS isSale
+      FROM \`order\` o LEFT JOIN payment p ON p.orderId = o.id
+      WHERE (${from} IS NULL OR o.businessDate >= ${from}) AND (${to} IS NULL OR o.businessDate <= ${to})
+    ) s`
 
-  const [
-    orderStats,
-    totalCustomers,
-    totalTables,
-    paidPaymentsAgg,
-    paidPaymentsCount,
-    pendingOrdersCount,
-    cancelledOrdersCount,
-    unpaidServedCount,
-  ] = await Promise.all([
-    prisma.order.aggregate({
-      where: orderWhere,
-      _count: { id: true },
-      _sum: { total: true, subTotal: true, taxAmount: true, discountAmount: true },
-    }),
-    prisma.customers.count(),
-    prisma.table.count(),
-    prisma.payment.aggregate({
-      where: salePaymentWhere(byBusinessDate(dateRange)),
-      _sum: { amount: true },
-    }),
-    prisma.payment.count({
-      where: salePaymentWhere(byBusinessDate(dateRange)),
-    }),
-    prisma.order.count({
-      where: { ...byBusinessDate(dateRange), status: { in: OPEN_ORDER_STATUSES } },
-    }),
-    prisma.order.count({
-      where: { ...byBusinessDate(dateRange), status: 'cancelled' },
-    }),
-    // Served but money not collected: NOT revenue, shown as a warning.
-    prisma.order.count({
-      where: {
-        ...byBusinessDate(dateRange),
-        status: { in: SALE_ORDER_STATUSES },
-        OR: [{ payment: { is: null } }, { payment: { is: { status: { not: 'paid' } } } }],
-      },
-    }),
-  ])
+  const n = (v) => Number(v || 0)
+  const orderStats = {
+    _count: { id: n(row?.saleCount) },
+    _sum: { total: n(row?.saleTotal), subTotal: n(row?.saleSubTotal), taxAmount: n(row?.saleTax), discountAmount: n(row?.saleDiscount) },
+  }
+  const totalCustomers = n(row?.customerCount)
+  const totalTables = n(row?.tableCount)
+  const paidPaymentsAgg = { _sum: { amount: n(row?.paidAmount) } }
+  const paidPaymentsCount = n(row?.saleCount)
+  const pendingOrdersCount = n(row?.openCount)
+  const cancelledOrdersCount = n(row?.cancelledCount)
+  const unpaidServedCount = n(row?.unpaidServedCount)
 
   const totalOrders = orderStats._count.id || 0
   const totalRevenue = Number((orderStats._sum.total || 0).toFixed(2))
@@ -176,10 +192,32 @@ async function fetchRecentOrdersForDashboard() {
   })
 }
 
+/**
+ * All-time sales grouped by weekday (Mon..Sun) for the main dashboard, which shows
+ * all data – the 7-day window above is empty whenever there were no shifts that week.
+ */
+async function fetchAllTimeWeekdayData() {
+  const rows = await prisma.$queryRaw`
+    SELECT DAYOFWEEK(o.businessDate) AS dow, COUNT(*) AS orders, SUM(o.total) AS revenue
+    FROM \`order\` o JOIN payment p ON p.orderId = o.id
+    WHERE o.status IN ('served','completed') AND p.status = 'paid' AND o.businessDate IS NOT NULL
+    GROUP BY DAYOFWEEK(o.businessDate)`
+  // MySQL DAYOFWEEK: 1 = Sunday … 7 = Saturday
+  const names = { 2: 'Mon', 3: 'Tue', 4: 'Wed', 5: 'Thu', 6: 'Fri', 7: 'Sat', 1: 'Sun' }
+  return [2, 3, 4, 5, 6, 7, 1].map((dow) => {
+    const row = rows.find((r) => Number(r.dow) === dow)
+    return {
+      name: names[dow],
+      revenue: Number((Number(row?.revenue) || 0).toFixed(2)),
+      orders: Number(row?.orders || 0),
+    }
+  })
+}
+
 async function fetchDashboardInitData() {
   const [summary, weekly, recentOrders] = await Promise.all([
     fetchDashboardSummaryData({}),
-    fetchWeeklyAnalyticsData(),
+    fetchAllTimeWeekdayData(),
     fetchRecentOrdersForDashboard(),
   ])
   return { summary, weekly, recentOrders }
@@ -336,60 +374,37 @@ export const getRevenueReport = async (req, res) => {
 // BEST SELLING ITEMS
 export const getTopSellingItems = async (req, res) => {
   try {
-    const limit = Number(req.query.limit) || 10
+    const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 500)
     const dateRange = parseDateRange(req.query)
+    const from = dateRange?.gte || null
+    const to = dateRange?.lte || null
 
-    const groupedItems = await prisma.orderitem.groupBy({
-      by: ['menuItemId'],
-      _sum: {
-        quantity: true,
-        unitPrice: true
-      },
-      where: {
-        menuitem: { isSellable: true },
-        order: { is: saleOrderWhere(byBusinessDate(dateRange)) },
-      },
-      orderBy: {
-        _sum: {
-          quantity: 'desc'
-        }
-      },
-      take: limit
-    })
+    // One joined aggregate (Prisma's relation filter on groupBy ran as slow subqueries).
+    // Same sale rule as every report: served/completed + paid, by business date.
+    const data = await reportCache.get(reportCacheKey('top-items', { limit, from: from?.toISOString(), to: to?.toISOString() }), async () => {
+      const rows = await prisma.$queryRaw`
+        SELECT mi.id AS menuItemId, mi.name, c.name AS category, SUM(oi.quantity) AS qty
+        FROM orderitem oi
+        JOIN \`order\` o ON o.id = oi.orderId
+        JOIN payment p ON p.orderId = o.id
+        JOIN menuitem mi ON mi.id = oi.menuItemId
+        LEFT JOIN category c ON c.id = mi.categoryId
+        WHERE mi.isSellable = 1
+          AND o.status IN ('served','completed') AND p.status = 'paid'
+          AND (${from} IS NULL OR o.businessDate >= ${from})
+          AND (${to} IS NULL OR o.businessDate <= ${to})
+        GROUP BY mi.id, mi.name, c.name
+        ORDER BY qty DESC
+        LIMIT ${limit}`
+      return rows.map((row) => ({
+        menuItemId: Number(row.menuItemId),
+        name: row.name || 'Unknown Item',
+        category: row.category || null,
+        totalQuantitySold: Number(row.qty || 0),
+      }))
+    }, 90 * 1000)
 
-    const menuItemIds = groupedItems.map(item => item.menuItemId)
-
-    const menuItems = await prisma.menuitem.findMany({
-      where: {
-        id: {
-          in: menuItemIds
-        }
-      },
-      select: {
-        id: true,
-        name: true,
-        category: {
-          select: { name: true }
-        }
-      }
-    })
-
-    const result = groupedItems.map(item => {
-      const menuItem = menuItems.find(menu => menu.id === item.menuItemId)
-
-      return {
-        menuItemId: item.menuItemId,
-        name: menuItem?.name || 'Unknown Item',
-        category: menuItem?.category?.name || null,
-        totalQuantitySold: item._sum.quantity || 0
-      }
-    })
-
-    return res.status(200).json({
-      success: true,
-      count: result.length,
-      data: result
-    })
+    return res.status(200).json({ success: true, count: data.length, data })
   } catch (error) {
     console.error('Get Top Selling Items Error:', error)
     return res.status(500).json({
@@ -477,6 +492,78 @@ function formatPaymentMethodLabel(method, providerName) {
   return m.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 }
 
+/**
+ * Orders for the daily report in the same shape the old Prisma `include` returned
+ * (table, customer, user, payment, orderitem → menuitem → category), but loaded with
+ * two parallel joined queries instead of one round trip per relation (~7 × 0.3 s).
+ * Either the orders of one shift (sessionId) or of one business day.
+ */
+async function loadDailyOrders({ sessionId, day, window, userId }) {
+  const scope = sessionId
+    ? Prisma.sql`o.sessionId = ${sessionId}`
+    : Prisma.sql`(o.businessDate = ${day} OR (o.createdAt >= ${window.gte} AND o.createdAt <= ${window.lte}))`
+  const mine = userId ? Prisma.sql`AND o.userId = ${userId}` : Prisma.empty
+
+  const [rows, items] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT o.id, o.orderNumber, o.createdAt, o.status, o.orderType, o.customerName, o.customerPhone,
+             o.subTotal, o.taxAmount, o.discountAmount, o.total, o.accountingStatus,
+             t.number AS tableNumber, c.name AS customerFullName, c.phone AS customerPhoneNo,
+             u.id AS userId, u.fullName AS userFullName, u.username AS userUsername,
+             p.id AS paymentId, p.method AS payMethod, p.providerName AS payProvider, p.status AS payStatus, p.amount AS payAmount
+      FROM \`order\` o
+      LEFT JOIN \`table\` t ON t.id = o.tableId
+      LEFT JOIN customers c ON c.id = o.customerId
+      LEFT JOIN \`user\` u ON u.id = o.userId
+      LEFT JOIN payment p ON p.orderId = o.id
+      WHERE ${scope} ${mine}
+      ORDER BY o.createdAt DESC`,
+    prisma.$queryRaw`
+      SELECT oi.orderId, oi.menuItemId, oi.quantity, oi.unitPrice, mi.name AS itemName, mi.imageUrl AS itemImage, cat.name AS categoryName
+      FROM orderitem oi
+      JOIN \`order\` o ON o.id = oi.orderId
+      LEFT JOIN menuitem mi ON mi.id = oi.menuItemId
+      LEFT JOIN category cat ON cat.id = mi.categoryId
+      WHERE ${scope} ${mine}`,
+  ])
+
+  const itemsByOrder = new Map()
+  for (const it of items) {
+    const list = itemsByOrder.get(it.orderId) || []
+    list.push({
+      menuItemId: it.menuItemId,
+      quantity: Number(it.quantity),
+      unitPrice: Number(it.unitPrice),
+      menuitem: it.itemName != null
+        ? { name: it.itemName, imageUrl: it.itemImage ?? null, category: it.categoryName != null ? { name: it.categoryName } : null }
+        : null,
+    })
+    itemsByOrder.set(it.orderId, list)
+  }
+
+  return rows.map((r) => ({
+    id: r.id,
+    orderNumber: r.orderNumber,
+    createdAt: r.createdAt,
+    status: r.status,
+    orderType: r.orderType,
+    customerName: r.customerName,
+    customerPhone: r.customerPhone,
+    subTotal: Number(r.subTotal),
+    taxAmount: Number(r.taxAmount),
+    discountAmount: Number(r.discountAmount),
+    total: Number(r.total),
+    accountingStatus: r.accountingStatus,
+    table: r.tableNumber != null ? { number: r.tableNumber } : null,
+    customer: r.customerFullName != null ? { fullName: r.customerFullName, phone: r.customerPhoneNo } : null,
+    user: r.userId != null ? { id: r.userId, fullName: r.userFullName, username: r.userUsername } : null,
+    payment: r.paymentId != null
+      ? { method: r.payMethod, providerName: r.payProvider, status: r.payStatus, amount: Number(r.payAmount) }
+      : null,
+    orderitem: itemsByOrder.get(r.id) || [],
+  }))
+}
+
 // DAILY REPORT (TODAY'S REPORT - Comprehensive Sales & Wixii la gatay)
 export const getDailyReport = async (req, res) => {
   try {
@@ -495,38 +582,17 @@ export const getDailyReport = async (req, res) => {
       sessionInfo = await prisma.pos_session.findUnique({ where: { id: sessionId } })
     }
 
-    let orderWhere
-    if (sessionId && sessionInfo) {
-      // Filter orders that belong to this session
-      orderWhere = { sessionId }
-    } else {
-      orderWhere = {
-        OR: [
-          { businessDate: day },
-          { createdAt: businessWindow(targetDateKey, targetDateKey) }
-        ]
-      }
-    }
+    // POS cashiers (or any caller asking ?mine=true) only see the orders they took.
+    const dailyRole = String(req.user?.role || '').toLowerCase()
+    const onlyUserId = req.user?.id && (req.query.mine === 'true' || ['pos', 'cashier'].includes(dailyRole))
+      ? req.user.id
+      : null
 
-    const orders = await prisma.order.findMany({
-      where: orderWhere,
-      include: {
-        table: true,
-        customer: true,
-        user: { select: { id: true, fullName: true, username: true } },
-        payment: true,
-        orderitem: {
-          include: {
-            menuitem: {
-              include: {
-                // name only – category.imageUrl is a large base64 image
-                category: { select: { id: true, name: true } }
-              }
-            }
-          }
-        }
-      },
-      orderBy: { createdAt: 'desc' }
+    const orders = await loadDailyOrders({
+      sessionId: sessionId && sessionInfo ? sessionId : null,
+      day,
+      window: businessWindow(targetDateKey, targetDateKey),
+      userId: onlyUserId,
     })
 
     // Sale = served/completed + paid. Served-but-unpaid orders are listed separately, never counted as revenue.
@@ -750,58 +816,172 @@ export const getSessionsList = async (req, res) => {
 }
 
 // MONTHLY REPORT
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const money2 = (v) => Math.round((Number(v) || 0) * 100) / 100
+
+/**
+ * GET /api/reports/monthly?year=2026&month=11
+ * Year overview (one row per month: sales, VAT, discount, net, orders, cancelled,
+ * plus accounting income/expenses/net profit) and a full breakdown of one month
+ * (by day, payment method, order type, category, top items, staff).
+ * Same sale rule as every other report: served/completed + paid, by business date.
+ * Everything is aggregated in SQL so it stays fast as orders grow.
+ */
 export const getMonthlyReport = async (req, res) => {
   try {
-    const start = getStartOfMonth()
-    const end = getEndOfMonth()
+    const todayKey = businessDateKey(new Date())
+    const year = /^\d{4}$/.test(String(req.query.year || '')) ? Number(req.query.year) : Number(todayKey.slice(0, 4))
+    const requestedMonth = Number(req.query.month)
+    const month = requestedMonth >= 1 && requestedMonth <= 12
+      ? requestedMonth
+      : (year === Number(todayKey.slice(0, 4)) ? Number(todayKey.slice(5, 7)) : 12)
 
-    const [ordersCount, payments, topItems] = await Promise.all([
-      prisma.order.count({
-        where: saleOrderWhere({ businessDate: { gte: start, lte: end } }),
-      }),
-      prisma.payment.aggregate({
-        where: salePaymentWhere({ businessDate: { gte: start, lte: end } }),
-        _sum: { amount: true },
-        _count: { id: true },
-      }),
-      prisma.orderitem.groupBy({
-        by: ['menuItemId'],
-        _sum: {
-          quantity: true
-        },
-        where: {
-          order: { is: saleOrderWhere({ businessDate: { gte: start, lte: end } }) },
-        },
-        orderBy: {
-          _sum: {
-            quantity: 'desc'
-          }
-        },
-        take: 10
+    const cacheKey = `monthly:${year}:${month}`
+    const data = await reportCache.get(cacheKey, async () => {
+      const yearStart = new Date(Date.UTC(year, 0, 1))
+      const yearEnd = new Date(Date.UTC(year + 1, 0, 1))
+      const monthStart = new Date(Date.UTC(year, month - 1, 1))
+      const monthEnd = new Date(Date.UTC(year, month, 1))
+
+      const [salesByMonth, cancelledByMonth, accountingByMonth, byDay, byPayment, byType, byCategory, topItems, byStaff] = await Promise.all([
+        prisma.$queryRaw`
+          SELECT MONTH(o.businessDate) AS m, COUNT(*) AS orders, SUM(o.total) AS gross, SUM(o.taxAmount) AS vat,
+                 SUM(o.discountAmount) AS discount
+          FROM \`order\` o JOIN payment p ON p.orderId = o.id
+          WHERE o.status IN ('served','completed') AND p.status = 'paid'
+            AND o.businessDate >= ${yearStart} AND o.businessDate < ${yearEnd}
+          GROUP BY MONTH(o.businessDate)`,
+        prisma.$queryRaw`
+          SELECT MONTH(o.businessDate) AS m, COUNT(*) AS n, SUM(o.total) AS amount
+          FROM \`order\` o
+          WHERE o.status = 'cancelled' AND o.businessDate >= ${yearStart} AND o.businessDate < ${yearEnd}
+          GROUP BY MONTH(o.businessDate)`,
+        prisma.$queryRaw`
+          SELECT MONTH(e.entry_date) AS m, at.internal_group AS grp,
+                 SUM(CASE WHEN at.normal_balance = 'credit' THEN i.credit - i.debit ELSE i.debit - i.credit END) AS amount
+          FROM journal_items i
+          JOIN journal_entries e ON e.id = i.entry_id AND e.state = 'posted'
+          JOIN chart_of_accounts c ON c.id = i.account_id
+          JOIN account_types at ON at.id = c.account_type_id
+          WHERE at.internal_group IN ('income','expense') AND e.entry_date >= ${yearStart} AND e.entry_date < ${yearEnd}
+          GROUP BY MONTH(e.entry_date), at.internal_group`,
+        prisma.$queryRaw`
+          SELECT DATE_FORMAT(o.businessDate, '%Y-%m-%d') AS d, COUNT(*) AS orders, SUM(o.total) AS gross, SUM(o.taxAmount) AS vat
+          FROM \`order\` o JOIN payment p ON p.orderId = o.id
+          WHERE o.status IN ('served','completed') AND p.status = 'paid'
+            AND o.businessDate >= ${monthStart} AND o.businessDate < ${monthEnd}
+          GROUP BY d ORDER BY d`,
+        prisma.$queryRaw`
+          SELECT COALESCE(NULLIF(p.providerName, ''), p.method, 'cash') AS label, COUNT(*) AS orders, SUM(o.total) AS amount
+          FROM \`order\` o JOIN payment p ON p.orderId = o.id
+          WHERE o.status IN ('served','completed') AND p.status = 'paid'
+            AND o.businessDate >= ${monthStart} AND o.businessDate < ${monthEnd}
+          GROUP BY label ORDER BY amount DESC`,
+        prisma.$queryRaw`
+          SELECT COALESCE(o.orderType, 'dine-in') AS type, COUNT(*) AS orders, SUM(o.total) AS amount
+          FROM \`order\` o JOIN payment p ON p.orderId = o.id
+          WHERE o.status IN ('served','completed') AND p.status = 'paid'
+            AND o.businessDate >= ${monthStart} AND o.businessDate < ${monthEnd}
+          GROUP BY type ORDER BY amount DESC`,
+        prisma.$queryRaw`
+          SELECT COALESCE(c.name, 'Uncategorized') AS name, SUM(oi.quantity) AS qty, SUM(oi.quantity * oi.unitPrice) AS amount
+          FROM orderitem oi
+          JOIN \`order\` o ON o.id = oi.orderId JOIN payment p ON p.orderId = o.id
+          JOIN menuitem mi ON mi.id = oi.menuItemId LEFT JOIN category c ON c.id = mi.categoryId
+          WHERE o.status IN ('served','completed') AND p.status = 'paid'
+            AND o.businessDate >= ${monthStart} AND o.businessDate < ${monthEnd}
+          GROUP BY name ORDER BY amount DESC`,
+        prisma.$queryRaw`
+          SELECT mi.id, mi.name, COALESCE(c.name, 'Uncategorized') AS category, SUM(oi.quantity) AS qty,
+                 SUM(oi.quantity * oi.unitPrice) AS amount
+          FROM orderitem oi
+          JOIN \`order\` o ON o.id = oi.orderId JOIN payment p ON p.orderId = o.id
+          JOIN menuitem mi ON mi.id = oi.menuItemId LEFT JOIN category c ON c.id = mi.categoryId
+          WHERE o.status IN ('served','completed') AND p.status = 'paid'
+            AND o.businessDate >= ${monthStart} AND o.businessDate < ${monthEnd}
+          GROUP BY mi.id, mi.name, category ORDER BY qty DESC LIMIT 10`,
+        prisma.$queryRaw`
+          SELECT COALESCE(u.fullName, u.username, 'QR / no user') AS name, COUNT(*) AS orders, SUM(o.total) AS amount
+          FROM \`order\` o JOIN payment p ON p.orderId = o.id LEFT JOIN \`user\` u ON u.id = o.userId
+          WHERE o.status IN ('served','completed') AND p.status = 'paid'
+            AND o.businessDate >= ${monthStart} AND o.businessDate < ${monthEnd}
+          GROUP BY name ORDER BY amount DESC`,
+      ])
+
+      const months = MONTH_NAMES.map((label, index) => {
+        const m = index + 1
+        const sale = salesByMonth.find((r) => Number(r.m) === m) || {}
+        const cancelled = cancelledByMonth.find((r) => Number(r.m) === m) || {}
+        const income = accountingByMonth.find((r) => Number(r.m) === m && r.grp === 'income')
+        const expense = accountingByMonth.find((r) => Number(r.m) === m && r.grp === 'expense')
+        const orders = Number(sale.orders || 0)
+        const gross = money2(sale.gross)
+        const vat = money2(sale.vat)
+        return {
+          month: m,
+          label,
+          orders,
+          grossSales: gross,
+          vat,
+          discount: money2(sale.discount),
+          netSales: money2(gross - vat),
+          averageOrder: orders ? money2(gross / orders) : 0,
+          cancelledOrders: Number(cancelled.n || 0),
+          cancelledAmount: money2(cancelled.amount),
+          accountingIncome: money2(income?.amount),
+          accountingExpenses: money2(expense?.amount),
+          netProfit: money2(Number(income?.amount || 0) - Number(expense?.amount || 0)),
+        }
       })
-    ])
 
-    const revenue = Number((payments._sum.amount || 0).toFixed(2))
-
-    return res.status(200).json({
-      success: true,
-      data: {
-        reportType: 'monthly',
-        month: start.getMonth() + 1,
-        year: start.getFullYear(),
-        totalOrders: ordersCount,
-        totalRevenue: revenue,
-        totalPaidPayments: payments._count.id,
-        topItems
+      const sum = (key) => money2(months.reduce((t, row) => t + row[key], 0))
+      const totalOrders = months.reduce((t, row) => t + row.orders, 0)
+      const yearTotals = {
+        orders: totalOrders,
+        grossSales: sum('grossSales'),
+        vat: sum('vat'),
+        discount: sum('discount'),
+        netSales: sum('netSales'),
+        averageOrder: totalOrders ? money2(sum('grossSales') / totalOrders) : 0,
+        cancelledOrders: months.reduce((t, row) => t + row.cancelledOrders, 0),
+        accountingIncome: sum('accountingIncome'),
+        accountingExpenses: sum('accountingExpenses'),
+        netProfit: sum('netProfit'),
       }
-    })
+
+      const selected = months[month - 1]
+      const prev = month > 1 ? months[month - 2] : null
+      const growth = prev && prev.grossSales > 0
+        ? money2(((selected.grossSales - prev.grossSales) / prev.grossSales) * 100)
+        : null
+      const share = (amount) => (selected.grossSales > 0 ? money2((amount / selected.grossSales) * 100) : 0)
+      const num = (rows, extra = (r) => ({})) => rows.map((r) => ({
+        ...extra(r),
+        orders: r.orders !== undefined ? Number(r.orders) : undefined,
+        amount: money2(r.amount),
+      }))
+
+      return {
+        reportType: 'monthly',
+        year,
+        month,
+        monthLabel: `${MONTH_NAMES[month - 1]} ${year}`,
+        months,
+        yearTotals,
+        summary: { ...selected, growthVsPreviousMonth: growth },
+        days: byDay.map((r) => ({ date: r.d, orders: Number(r.orders), grossSales: money2(r.gross), vat: money2(r.vat) })),
+        paymentMethods: num(byPayment, (r) => ({ label: String(r.label) })).map((r) => ({ ...r, share: share(r.amount) })),
+        orderTypes: num(byType, (r) => ({ type: String(r.type) })).map((r) => ({ ...r, share: share(r.amount) })),
+        categories: byCategory.map((r) => ({ name: r.name, quantity: Number(r.qty), amount: money2(r.amount) })),
+        topItems: topItems.map((r) => ({ id: Number(r.id), name: r.name, category: r.category, quantity: Number(r.qty), amount: money2(r.amount) })),
+        staff: num(byStaff, (r) => ({ name: String(r.name) })),
+      }
+    }, 90 * 1000)
+
+    return res.status(200).json({ success: true, data })
   } catch (error) {
     console.error('Get Monthly Report Error:', error)
-    return res.status(500).json({
-      success: false,
-      message: 'Failed to fetch monthly report',
-      error: error.message
-    })
+    return res.status(500).json({ success: false, message: 'Failed to fetch monthly report', error: error.message })
   }
 }
 
@@ -850,36 +1030,58 @@ export const getStaffPerformanceReport = async (req, res) => {
 }
 
 // FINANCE REPORT (Detailed)
+/**
+ * Sale payments with their order's sellable lines, in the shape the finance report
+ * used to get from a nested Prisma include – but as two parallel joined queries
+ * (the nested include took over a minute for "all time" on the remote database).
+ */
+async function loadFinancePayments(dateRange) {
+  const from = dateRange?.gte || null
+  const to = dateRange?.lte || null
+  const [rows, lines] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT p.orderId, p.amount, p.method, p.providerName, p.paidAt, o.source, o.taxAmount
+      FROM payment p JOIN \`order\` o ON o.id = p.orderId
+      WHERE p.status = 'paid' AND o.status IN ('served','completed')
+        AND (${from} IS NULL OR o.businessDate >= ${from}) AND (${to} IS NULL OR o.businessDate <= ${to})
+      ORDER BY p.id`,
+    prisma.$queryRaw`
+      SELECT oi.id, oi.orderId, oi.quantity, oi.unitPrice, oi.tax, mi.id AS menuItemId, mi.name, mi.costPrice
+      FROM orderitem oi
+      JOIN \`order\` o ON o.id = oi.orderId
+      JOIN payment p ON p.orderId = o.id
+      JOIN menuitem mi ON mi.id = oi.menuItemId
+      WHERE mi.isSellable = 1 AND p.status = 'paid' AND o.status IN ('served','completed')
+        AND (${from} IS NULL OR o.businessDate >= ${from}) AND (${to} IS NULL OR o.businessDate <= ${to})
+      ORDER BY oi.id`,
+  ])
+  const linesByOrder = new Map()
+  for (const l of lines) {
+    const list = linesByOrder.get(l.orderId) || []
+    list.push({
+      id: l.id,
+      quantity: Number(l.quantity),
+      unitPrice: Number(l.unitPrice),
+      tax: Number(l.tax),
+      menuitem: { id: l.menuItemId, name: l.name, costPrice: l.costPrice == null ? null : Number(l.costPrice) },
+    })
+    linesByOrder.set(l.orderId, list)
+  }
+  return rows.map((r) => ({
+    orderId: r.orderId,
+    amount: Number(r.amount),
+    method: r.method,
+    providerName: r.providerName,
+    paidAt: r.paidAt,
+    order: { source: r.source, taxAmount: Number(r.taxAmount), orderitem: linesByOrder.get(r.orderId) || [] },
+  }))
+}
+
 export const getFinanceReport = async (req, res) => {
   try {
     const dateRange = parseDateRange(req.query)
 
-    const payments = await prisma.payment.findMany({
-      where: salePaymentWhere(byBusinessDate(dateRange)),
-      select: {
-        orderId: true,
-        amount: true,
-        method: true,
-        providerName: true,
-        paidAt: true,
-        order: {
-          select: {
-            source: true,
-            taxAmount: true,
-            orderitem: {
-              where: { menuitem: { isSellable: true } },
-              select: {
-                id: true,
-                quantity: true,
-                unitPrice: true,
-                tax: true,
-                menuitem: { select: { id: true, name: true, costPrice: true } },
-              },
-            },
-          },
-        },
-      },
-    })
+    const payments = await loadFinancePayments(dateRange)
 
     let totalRevenue = 0
     let totalCost = 0
@@ -995,111 +1197,169 @@ export const getWeeklyAnalytics = async (req, res) => {
 }
 
 // ORDERS REPORT (Detailed with Category & Item Sales)
+/**
+ * Sale orders (+ lines, table, customer), sale totals and the cancelled count for the
+ * Orders & Sales report – the same data the nested Prisma include returned, loaded with
+ * parallel joined queries (the include took over a minute for "all time").
+ */
+async function loadOrdersReportData({ sessionId, dateRange }) {
+  const from = dateRange?.gte || null
+  const to = dateRange?.lte || null
+  const scope = sessionId
+    ? Prisma.sql`o.sessionId = ${sessionId}`
+    : Prisma.sql`(${from} IS NULL OR o.businessDate >= ${from}) AND (${to} IS NULL OR o.businessDate <= ${to})`
+  const isSale = Prisma.sql`o.status IN ('served','completed') AND p.status = 'paid'`
+
+  const [rows, lines, [cancelled]] = await Promise.all([
+    prisma.$queryRaw`
+      SELECT o.id, o.orderNumber, o.customerName, o.customerPhone, o.source, o.orderType, o.status,
+             o.total, o.taxAmount, o.subTotal, o.discountAmount, o.createdAt, o.tableId,
+             t.number AS tableNumber, c.name AS custName, c.phone AS custPhone
+      FROM \`order\` o
+      JOIN payment p ON p.orderId = o.id
+      LEFT JOIN \`table\` t ON t.id = o.tableId
+      LEFT JOIN customers c ON c.id = o.customerId
+      WHERE ${isSale} AND ${scope}
+      ORDER BY o.createdAt DESC`,
+    prisma.$queryRaw`
+      SELECT oi.orderId, oi.quantity, oi.unitPrice, oi.tax, mi.name AS itemName, cat.name AS categoryName
+      FROM orderitem oi
+      JOIN \`order\` o ON o.id = oi.orderId
+      JOIN payment p ON p.orderId = o.id
+      LEFT JOIN menuitem mi ON mi.id = oi.menuItemId
+      LEFT JOIN category cat ON cat.id = mi.categoryId
+      WHERE ${isSale} AND ${scope}
+      ORDER BY oi.id`,
+    prisma.$queryRaw`SELECT COUNT(*) AS n FROM \`order\` o WHERE o.status = 'cancelled' AND ${scope}`,
+  ])
+
+  const linesByOrder = new Map()
+  for (const l of lines) {
+    const list = linesByOrder.get(l.orderId) || []
+    list.push({
+      quantity: Number(l.quantity),
+      unitPrice: Number(l.unitPrice),
+      tax: Number(l.tax),
+      menuitem: l.itemName != null
+        ? { name: l.itemName, category: l.categoryName != null ? { name: l.categoryName } : null }
+        : null,
+    })
+    linesByOrder.set(l.orderId, list)
+  }
+
+  const orders = rows.map((r) => ({
+    id: r.id,
+    orderNumber: r.orderNumber,
+    customerName: r.customerName,
+    customerPhone: r.customerPhone,
+    customer: r.custName != null || r.custPhone != null ? { name: r.custName, phone: r.custPhone } : null,
+    source: r.source,
+    orderType: r.orderType,
+    status: r.status,
+    total: Number(r.total),
+    taxAmount: Number(r.taxAmount),
+    subTotal: Number(r.subTotal),
+    discountAmount: Number(r.discountAmount),
+    createdAt: r.createdAt,
+    tableId: r.tableId,
+    table: r.tableNumber != null ? { number: r.tableNumber } : null,
+    orderitem: linesByOrder.get(r.id) || [],
+  }))
+
+  const sum = (key) => orders.reduce((t, o) => t + (Number(o[key]) || 0), 0)
+  const stats = {
+    _count: { id: orders.length },
+    _sum: { total: sum('total'), subTotal: sum('subTotal'), taxAmount: sum('taxAmount'), discountAmount: sum('discountAmount') },
+  }
+  return { orders, stats, cancelledCount: Number(cancelled?.n || 0) }
+}
+
 export const getOrdersReport = async (req, res) => {
   try {
     const sessionId = req.query.sessionId ? Number(req.query.sessionId) : null
     const dateRange = parseDateRange(req.query)
 
-    // Build base filter: sessionId takes priority over date range
-    const baseFilter = sessionId
-      ? { sessionId }
-      : (dateRange ? { businessDate: dateRange } : {})
-
-    const orderWhere = saleOrderWhere(baseFilter)
-
-    const cancelledWhere = {
-      ...baseFilter,
-      status: 'cancelled',
-    }
-
-    const [orders, stats, cancelledCount] = await Promise.all([
-      prisma.order.findMany({
-        where: orderWhere,
-        include: {
-          table: true,
-          customer: true,
-          orderitem: {
-            include: {
-              menuitem: {
-                include: {
-                  // name only – category.imageUrl is a large base64 image
-                  category: { select: { id: true, name: true } },
-                },
-              },
-            },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
-      prisma.order.aggregate({
-        where: orderWhere,
-        _count: { id: true },
-        _sum: {
-          total: true,
-          subTotal: true,
-          taxAmount: true,
-          discountAmount: true,
-        },
-      }),
-      prisma.order.count({
-        where: cancelledWhere,
-      }),
-    ])
+    // sessionId takes priority over the date range
+    const { orders, stats, cancelledCount } = await loadOrdersReportData({ sessionId, dateRange })
 
     const breakdownByType = {}
     const breakdownBySource = {}
     const categoryMap = {}
     let totalItemsSold = 0
 
+    const getItemBucket = (catName, itemName, unitSelling) => {
+      if (!categoryMap[catName]) {
+        categoryMap[catName] = { categoryName: catName, itemsMap: {} }
+      }
+      if (!categoryMap[catName].itemsMap[itemName]) {
+        categoryMap[catName].itemsMap[itemName] = {
+          name: itemName,
+          quantity: 0,
+          rawTotal: 0,
+          rawVat: 0,
+          unitPrice: unitSelling,
+        }
+      }
+      return categoryMap[catName].itemsMap[itemName]
+    }
+
+    // The table must add up to exactly what the order records say (the summary
+    // boxes): each order's stored total (after discount) and taxAmount are
+    // shared across its lines in proportion to each line's value.
     orders.forEach((o) => {
       breakdownByType[o.orderType] = (breakdownByType[o.orderType] || 0) + 1
       breakdownBySource[o.source] = (breakdownBySource[o.source] || 0) + 1
 
-      if (!o.orderitem || o.orderitem.length === 0) return
-
-      o.orderitem.forEach((item) => {
-        const catName = item.menuitem?.category?.name || 'Uncategorized'
-        const itemName = item.menuitem?.name || 'Unknown Item'
-        const sale = lineSalesCents(item.unitPrice, item.quantity, item.tax)
+      const orderTotal = Number(o.total) || 0
+      const orderVat = Number(o.taxAmount) || 0
+      const lines = (o.orderitem || []).map((item) => {
         const qty = Number(item.quantity) || 0
-        const itemNet = centsToMoney(sale.netCents)
-        const itemTotal = centsToMoney(sale.totalCents)
-        const itemVat = centsToMoney(sale.vatCents)
-
-        totalItemsSold += qty
-
-        if (!categoryMap[catName]) {
-          categoryMap[catName] = {
-            categoryName: catName,
-            totalQuantity: 0,
-            totalAmount: 0,
-            totalVat: 0,
-            totalNet: 0,
-            itemsMap: {},
-          }
+        const netUnit = Number(item.unitPrice) || 0
+        const rate = Math.max(0, Number(item.tax) || 0)
+        return {
+          item,
+          qty,
+          gross: netUnit * (1 + rate / 100) * qty,
+          vat: netUnit * (rate / 100) * qty,
+          unitSelling: lineSalesCents(netUnit, 1, rate).unitSelling,
         }
-
-        categoryMap[catName].totalQuantity += qty
-        categoryMap[catName].totalAmount += itemTotal
-        categoryMap[catName].totalVat += itemVat
-        categoryMap[catName].totalNet += itemNet
-
-        if (!categoryMap[catName].itemsMap[itemName]) {
-          categoryMap[catName].itemsMap[itemName] = {
-            name: itemName,
-            quantity: 0,
-            totalAmount: 0,
-            vat: 0,
-            netAmount: 0,
-            unitPrice: sale.unitSelling,
-          }
-        }
-
-        categoryMap[catName].itemsMap[itemName].quantity += qty
-        categoryMap[catName].itemsMap[itemName].totalAmount += itemTotal
-        categoryMap[catName].itemsMap[itemName].vat += itemVat
-        categoryMap[catName].itemsMap[itemName].netAmount += itemNet
       })
+
+      if (lines.length === 0) {
+        if (orderTotal !== 0 || orderVat !== 0) {
+          const bucket = getItemBucket('Uncategorized', 'Unknown Item', 0)
+          bucket.rawTotal += orderTotal
+          bucket.rawVat += orderVat
+        }
+        return
+      }
+
+      const grossSum = lines.reduce((s, l) => s + l.gross, 0)
+      const vatSum = lines.reduce((s, l) => s + l.vat, 0)
+      const qtySum = lines.reduce((s, l) => s + l.qty, 0)
+      const shareOf = (l, key, sum) =>
+        sum > 0 ? l[key] / sum : (qtySum > 0 ? l.qty / qtySum : 1 / lines.length)
+
+      lines.forEach((l) => {
+        const catName = l.item.menuitem?.category?.name || 'Uncategorized'
+        const itemName = l.item.menuitem?.name || 'Unknown Item'
+        const bucket = getItemBucket(catName, itemName, l.unitSelling)
+        bucket.quantity += l.qty
+        bucket.rawTotal += orderTotal * shareOf(l, 'gross', grossSum)
+        bucket.rawVat += orderVat * shareOf(l, 'vat', vatSum > 0 ? vatSum : grossSum)
+        totalItemsSold += l.qty
+      })
+    })
+
+    // Round every item to cents so the grand total equals the order sums exactly.
+    const allBuckets = Object.values(categoryMap).flatMap((cat) => Object.values(cat.itemsMap))
+    const grandTotalCents = Math.round(orders.reduce((s, o) => s + (Number(o.total) || 0), 0) * 100)
+    const grandVatCents = Math.round(orders.reduce((s, o) => s + (Number(o.taxAmount) || 0), 0) * 100)
+    const totalCentsList = allocateCents(allBuckets.map((b) => b.rawTotal), grandTotalCents)
+    const vatCentsList = allocateCents(allBuckets.map((b) => b.rawVat), grandVatCents)
+    allBuckets.forEach((b, i) => {
+      b.totalCents = totalCentsList[i]
+      b.vatCents = vatCentsList[i]
     })
 
     const categorySales = Object.values(categoryMap)
@@ -1108,9 +1368,9 @@ export const getOrdersReport = async (req, res) => {
           .map((it) => ({
             name: it.name,
             quantity: Number(it.quantity.toFixed(1)),
-            totalAmount: centsToMoney(Math.round(it.totalAmount * 100)),
-            vat: centsToMoney(Math.round(it.vat * 100)),
-            netAmount: centsToMoney(Math.round(it.netAmount * 100)),
+            totalAmount: centsToMoney(it.totalCents),
+            vat: centsToMoney(it.vatCents),
+            netAmount: centsToMoney(it.totalCents - it.vatCents),
             unitPrice: it.unitPrice,
           }))
           .sort((a, b) => b.totalAmount - a.totalAmount)

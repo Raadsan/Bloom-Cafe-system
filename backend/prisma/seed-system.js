@@ -7,10 +7,10 @@ const restaurantMenus = [
   ['Dashboard', '/dashboard', 'LayoutDashboard'], ['Tables', '/tables', 'TableProperties'],
   ['Orders', '/orders', 'ListOrdered'], ['Categories', '/categories', 'Tags'],
   ['Menu Items', '/menus', 'UtensilsCrossed'], ['Menu Combos', '/composites', 'Layers'],
-  ['Payments', '/payments', 'WalletCards'], ['Advertisements', '/discount-advertisements', 'Megaphone'],
+  ['Advertisements', '/discount-advertisements', 'Megaphone'],
   ['Suppliers', '/suppliers', 'Truck'], ['Purchases', '/purchases', 'ShoppingCart'],
   ['Report', '/report', 'ChartNoAxesCombined', [
-    ['Order Reports', '/report/orders'], ['Financial Reports', '/report/finance'], ['Customer Reports', '/report/clients'], ['Sales vs Accounting', '/report/reconciliation'],
+    ['Order Reports', '/report/orders'], ['Monthly Report', '/report/monthly'], ['Financial Reports', '/report/finance'], ['Customer Reports', '/report/clients'], ['Sales vs Accounting', '/report/reconciliation'],
   ]],
   ['Configuration', '/config', 'Settings2', [
     ['Receipt Settings', '/receipt-settings'], ['Tracking', '/config/tracking'], ['Notifications', '/config/notifications'],

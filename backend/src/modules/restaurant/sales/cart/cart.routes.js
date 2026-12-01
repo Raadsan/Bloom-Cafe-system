@@ -8,11 +8,16 @@ import {
   clearCart,
   checkoutCart,
 } from './cart.controller.js'
+import { getPublicPaymentMethods, createTableOrder, getTableOrderReceipt, getTableOrderingStatus } from './tableOrder.controller.js'
 
 const router = express.Router()
 
 /** PUBLIC — QR table customer flow (no auth) */
 
+router.get('/payment-methods', getPublicPaymentMethods)
+router.get('/table-order/status', getTableOrderingStatus)
+router.post('/table-order', createTableOrder)
+router.get('/table-order/:orderId/receipt', getTableOrderReceipt)
 router.get('/table/:tableId', getOrCreateCartByTable)
 router.post('/create', getOrCreateCart)
 router.post('/add', addToCart)

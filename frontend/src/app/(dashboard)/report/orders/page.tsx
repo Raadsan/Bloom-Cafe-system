@@ -136,7 +136,9 @@ export default function OrdersReportPage() {
   const [filterMode, setFilterMode] = useState<FilterMode>("shift");
   const [sessions, setSessions] = useState<ReportSession[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  // Only the latest request may update the page (a slow older response must not overwrite a newer one)
+  const requestIdRef = React.useRef(0);
 
   // Table state
   const [search, setSearch] = useState("");
@@ -188,6 +190,18 @@ export default function OrdersReportPage() {
   };
 
   const fetchReport = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
+    const isStale = () => requestId !== requestIdRef.current;
+
+    // In shift mode never fall back to "all time": wait for the shift list,
+    // and show nothing when there is no shift to report on.
+    if (filterMode === "shift" && !selectedSessionId) {
+      if (sessionsLoading) return;
+      setData(null);
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       let queryParams: { startDate?: string; endDate?: string; sessionId?: number } = {};
@@ -203,6 +217,8 @@ export default function OrdersReportPage() {
         reportApi.getWeeklyAnalytics(),
       ]);
 
+      if (isStale()) return;
+
       if (ordersRes.success) {
         setData(ordersRes.data);
       } else {
@@ -213,13 +229,14 @@ export default function OrdersReportPage() {
         setWeeklyData(weeklyRes.data);
       }
     } catch (error) {
+      if (isStale()) return;
       console.error("Failed to fetch orders report:", error);
       showToast("Error loading orders data", "error");
       setData(null);
     } finally {
-      setLoading(false);
+      if (!isStale()) setLoading(false);
     }
-  }, [filterMode, selectedSessionId, dateRange.endDate, dateRange.startDate, showToast]);
+  }, [filterMode, selectedSessionId, sessionsLoading, dateRange.endDate, dateRange.startDate, showToast]);
 
   useEffect(() => {
     fetchReport();

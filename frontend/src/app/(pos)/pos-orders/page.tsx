@@ -57,7 +57,7 @@ export default function PosOrdersPage() {
     setLoading(true);
     try {
       const sid = sessionId ? Number(sessionId) : undefined;
-      const res = await reportApi.getDailyReport(sid ? { sessionId: sid } : { date });
+      const res = await reportApi.getDailyReport(sid ? { sessionId: sid, mine: true } : { date, mine: true });
       setOrders(res.data?.orders || []);
     } catch {
       setOrders([]);

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { reportApi } from "@/lib/api/restaurant/reportApi";
-import { accountingDashboardApi, type AccountingDashboardData } from "@/lib/api/accounting/accountingDashboardApi";
+import { accountingDashboardApi, type AccountingHeadline } from "@/lib/api/accounting/accountingDashboardApi";
 import {
   DollarSign,
   Users,
@@ -107,7 +107,8 @@ function categorySalesFromTopItems(items: TopSellingItem[]): CategoryPoint[] {
   return [...byCategory.entries()]
     .map(([name, value]) => ({ name, value }))
     .filter((item) => item.value > 0)
-    .sort((a, b) => b.value - a.value);
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 5); // top 5 categories only
 }
 
 export default function AdminDashboard({
@@ -123,7 +124,8 @@ export default function AdminDashboard({
 }) {
   const router = useRouter();
   const [fetchedWeeklyData, setFetchedWeeklyData] = useState<WeeklyPoint[]>(EMPTY_WEEKLY_DATA);
-  const [accountingData, setAccountingData] = useState<AccountingDashboardData | null>(null);
+  const [accountingData, setAccountingData] = useState<AccountingHeadline | null>(null);
+  const [accountingFailed, setAccountingFailed] = useState(false);
   const [categoryData, setCategoryData] = useState<CategoryPoint[]>([]);
   const weeklyData = weeklyDataProp?.length ? weeklyDataProp : fetchedWeeklyData;
 
@@ -146,8 +148,13 @@ export default function AdminDashboard({
 
   useEffect(() => {
     if (dashboardMode !== "main") return;
-    accountingDashboardApi.getSummary().then(setAccountingData).catch((error) => {
+    // One aggregate request (was: every journal entry + full P&L + cash flow).
+    accountingDashboardApi.getHeadline().then((headline) => {
+      setAccountingData(headline);
+      setAccountingFailed(!headline);
+    }).catch((error) => {
       console.error("Failed to load accounting dashboard summary", error);
+      setAccountingFailed(true);
     });
   }, [dashboardMode]);
 
@@ -170,7 +177,7 @@ export default function AdminDashboard({
       trendUp: true
     },
     {
-      title: "Gross Revenue",
+      title: "Gross Revenue (incl. VAT)",
       value: `$${Number(data?.totalRevenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       icon: DollarSign,
       trend: "+8.2%",
@@ -245,7 +252,9 @@ export default function AdminDashboard({
                 <div className="mt-5 flex items-end justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate text-[1.35rem] font-bold tracking-tight tabular-nums">
-                      {item.value === undefined ? "Loading..." : `$${item.value.toLocaleString()}`}
+                      {item.value === undefined
+                        ? (accountingFailed ? "—" : "Loading...")
+                        : `$${item.value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                     </p>
                     <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
                       {item.trendUp
@@ -314,7 +323,7 @@ export default function AdminDashboard({
           <div className="flex items-center justify-between mb-8">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-widest text-foreground">Revenue Analytics</h3>
-              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">Weekly earnings report</p>
+              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">All-time revenue by weekday</p>
             </div>
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1.5 mr-4">
@@ -371,7 +380,7 @@ export default function AdminDashboard({
           <div className="flex items-center justify-between mb-8">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-widest text-foreground">Order Volume</h3>
-              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">Orders by weekday</p>
+              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">All-time orders by weekday</p>
             </div>
           </div>
 
@@ -486,7 +495,7 @@ export default function AdminDashboard({
           <div className="flex items-center justify-between mb-8">
             <div>
               <h3 className="text-xs font-bold uppercase tracking-widest text-foreground">Sales by Category</h3>
-              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">Distribution of items</p>
+              <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">Top 5 categories (items sold)</p>
             </div>
           </div>
           

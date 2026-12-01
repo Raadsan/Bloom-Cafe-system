@@ -14,7 +14,6 @@ const definitions = [
   ['Advertisements', '/discount-advertisements', 'Megaphone'],
   ['Suppliers', '/suppliers', 'Truck'],
   ['Purchases', '/purchases', 'ShoppingCart'],
-  ['Payments', '/payments', 'WalletCards'],
   ['Report', '/report', 'ChartNoAxesCombined'],
   ['Configuration', '/config', 'Settings2'],
 ]

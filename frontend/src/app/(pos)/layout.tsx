@@ -39,6 +39,7 @@ import { receiptSettingsApi, ReceiptSettings } from "@/lib/api/restaurant/receip
 import { ReceiptBody, ReceiptSnapshot } from "@/components/receipt/ReceiptBody";
 import { PermissionProvider } from "@/context/PermissionContext";
 import PosHeaderNotifications from "@/components/pos/PosHeaderNotifications";
+import PosTableOrders from "@/components/pos/PosTableOrders";
 import { businessDateKey, syncServerTime, getServerNow } from "@/lib/businessDay";
 import { formatDate, formatTime } from "@/lib/tz";
 import { PosSearchProvider } from "@/context/PosSearchContext";
@@ -266,14 +267,15 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
     async (preset: "today" | "yesterday" | "recent" | "custom", dateStr: string) => {
       setLoadingRecent(true);
       try {
-        let params: { startDate?: string; endDate?: string; limit?: number; includeServed: boolean } = {
+        let params: { startDate?: string; endDate?: string; limit?: number; includeServed: boolean; onlyMine: boolean } = {
           includeServed: true,
           limit: 150,
+          onlyMine: true,
         };
         if (preset === "recent") {
-          params = { includeServed: true, limit: 30 };
+          params = { includeServed: true, limit: 30, onlyMine: true };
         } else {
-          params = { startDate: dateStr, endDate: dateStr, includeServed: true, limit: 200 };
+          params = { startDate: dateStr, endDate: dateStr, includeServed: true, limit: 200, onlyMine: true };
         }
         const [orders, settings] = await Promise.all([
           orderApi.getAllOrders(params, true),
@@ -407,6 +409,7 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
 
           <div className="flex-1 min-w-0" />
 
+          <PosTableOrders />
           <PosHeaderNotifications />
 
           <button

@@ -139,8 +139,20 @@ function writeOrdersLocal(key: string, data: Order[]) {
   } catch { /* ignore */ }
 }
 
+/** Cached lists are per logged-in user: POS cashiers only see their own orders. */
+function currentUserCacheId(): string {
+  if (typeof window === 'undefined') return '0';
+  try {
+    const raw = localStorage.getItem('auth_user');
+    const id = raw ? (JSON.parse(raw) as { id?: number | string })?.id : null;
+    return id != null ? String(id) : '0';
+  } catch {
+    return '0';
+  }
+}
+
 function cacheKey(params?: GetAllOrdersParams): string {
-  return JSON.stringify(params || {});
+  return `${currentUserCacheId()}:${JSON.stringify(params || {})}`;
 }
 
 export function clearOrdersListCache(): void {

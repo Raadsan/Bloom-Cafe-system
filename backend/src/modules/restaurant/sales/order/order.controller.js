@@ -872,7 +872,9 @@ export const getAllOrders = async (req, res) => {
       useLightInclude = true
       takeLimit = parseOrderLimit(req, 100)
     } else {
-      const ownOrdersOnly = ['client', 'customer', 'waiter']
+      // POS cashiers only ever see their own orders in lists (dashboard, recent receipts, held);
+      // the shared kitchen/pickup queues above stay visible to the whole shift.
+      const ownOrdersOnly = ['client', 'customer', 'waiter', 'pos', 'cashier']
       if (ownOrdersOnly.includes(userRole)) {
         where.userId = req.user.id
       } else if (onlyMine === 'true' && req.user?.id) {

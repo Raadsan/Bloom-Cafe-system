@@ -73,7 +73,10 @@ export async function syncAccountingProduct(item) {
 
 async function runFullMenuProductSync() {
   const [menuItems, products] = await Promise.all([
-    prisma.menuitem.findMany(),
+    // only the fields used below – menuitem.imageUrl can be a large base64 image
+    prisma.menuitem.findMany({
+      select: { id: true, name: true, description: true, isSellable: true, isPurchasable: true, price: true, costPrice: true, tax: true },
+    }),
     prisma.products.findMany({ where: { sku: { startsWith: 'MENU-' } } }),
   ])
   const taxByRate = new Map()

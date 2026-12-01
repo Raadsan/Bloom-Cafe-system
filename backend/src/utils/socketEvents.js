@@ -86,6 +86,7 @@ export const emitOrderUpdate = (order) => {
     io.to(`user_${order.userId}`).emit('order_update', payload)
   }
   io.to(`order_${order.id}`).emit('order_update', payload)
+  emitTableOrderUpdated(order)
 }
 
 // PAYMENT SUCCESS → customer order room only
@@ -94,4 +95,21 @@ export const emitPaymentSuccess = (order) => {
   io.to(`order_${order.id}`).emit('payment_success', {
     orderId: order.id,
   })
+}
+
+// ── QR TABLE ORDERS → staff/admin rooms only ────────────────────────────────
+const TABLE_ORDER_ROOMS = ['pos', 'cashier', 'admin', 'manager']
+
+/** A customer placed an order from the table QR menu (payload from tableOrder.controller). */
+export const emitTableOrderNew = (payload) => {
+  const io = getIO()
+  for (const room of TABLE_ORDER_ROOMS) io.to(room).emit('table-order:new', payload)
+}
+
+/** A QR table order changed status (e.g. served) — lets POS incoming lists refresh. */
+export const emitTableOrderUpdated = (order) => {
+  if (String(order?.source || '').toLowerCase() !== 'table') return
+  const io = getIO()
+  const payload = { id: order.id, status: order.status }
+  for (const room of TABLE_ORDER_ROOMS) io.to(room).emit('table-order:updated', payload)
 }
