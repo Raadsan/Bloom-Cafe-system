@@ -7,12 +7,15 @@ import {
   dispatchOrdersChanged,
   dispatchRefreshNotifications,
   dispatchMenuChanged,
+  dispatchTableOrderNew,
+  dispatchTableOrderUpdated,
   OrderSocketPayload,
 } from '@/lib/live-updates';
 import { clearOrdersListCache } from '@/lib/api/restaurant/orderApi';
 import { menuItemApi } from '@/lib/api/restaurant/menuItemApi';
 import { categoryApi } from '@/lib/api/restaurant/categoryApi';
 import { playOrderReadyChime } from '@/lib/order-ready-sound';
+import { isPublicCustomerPath } from '@/lib/public-routes';
 
 interface SocketContextType {
   socket: Socket | null;
@@ -49,6 +52,8 @@ export const SocketProvider = ({ children }: { children: React.ReactNode }) => {
     });
 
     const joinRooms = async () => {
+      // Public customer pages (QR table menu) have no staff session.
+      if (isPublicCustomerPath(window.location.pathname)) return;
       try {
         const user = await authApi.getMe();
         const role = user.role?.toLowerCase();
@@ -102,6 +107,15 @@ export const SocketProvider = ({ children }: { children: React.ReactNode }) => {
       }
       dispatchOrdersChanged({ ...payload, action: 'ready', status: 'ready' });
       dispatchRefreshNotifications();
+    });
+
+    // QR table orders → POS live popup + incoming bell (staff rooms only).
+    socketInstance.on('table-order:new', (payload: unknown) => {
+      dispatchTableOrderNew(payload);
+    });
+
+    socketInstance.on('table-order:updated', (payload: { id: number; status: string }) => {
+      dispatchTableOrderUpdated(payload);
     });
 
     socketInstance.on('notification', () => {

@@ -32,6 +32,33 @@ export function classifyPOSPayment(payment) {
  * Revenue absorbs any sub-cent rounding drift so the entry always balances
  * against the cash really collected.
  */
+/**
+ * Returns the order money in cents-rounded form that the journal will use.
+ * If the stored subTotal/taxAmount do not add up to the stored total (an order
+ * edited by older code left a stale subTotal), they are recomputed from the
+ * order's own line items. `repaired` tells the caller to save the fixed values.
+ */
+export function resolveOrderMoney(order) {
+  const money = {
+    subTotal: roundMoney(order.subTotal),
+    discountAmount: roundMoney(order.discountAmount),
+    taxAmount: roundMoney(order.taxAmount),
+    total: roundMoney(order.total),
+    repaired: false,
+  }
+  const drift = (m) => Math.abs(roundMoney(m.subTotal - m.discountAmount + m.taxAmount) - m.total)
+  if (drift(money) <= ROUNDING_TOLERANCE) return money
+
+  const lines = order.orderitem || []
+  if (lines.length) {
+    const lineSub = roundMoney(lines.reduce((s, it) => s + (Number(it.unitPrice) || 0) * (Number(it.quantity) || 0), 0))
+    const lineTax = roundMoney(lines.reduce((s, it) => s + (Number(it.unitPrice) || 0) * (Number(it.quantity) || 0) * (Number(it.tax) || 0) / 100, 0))
+    const fromLines = { ...money, subTotal: lineSub, taxAmount: lineTax, repaired: true }
+    if (drift(fromLines) <= ROUNDING_TOLERANCE) return fromLines
+  }
+  return money // buildPOSJournalPlan reports the mismatch
+}
+
 export function buildPOSJournalPlan({
   order,
   settlementAccountId,
@@ -234,15 +261,53 @@ async function allocateEntryNumber(tx, journal, companyId) {
   }
 }
 
+/**
+ * Errors caused by the database connection or by the transaction itself (not
+ * by the order's data). The whole transaction was rolled back, so running it
+ * again is safe.
+ *   P1001/P1017 connection lost, P2024 pool timeout,
+ *   P2028 transaction expired/closed, P2034 deadlock or write conflict.
+ */
+const TRANSIENT_DB_CODES = new Set(['P1001', 'P1017', 'P2024', 'P2028', 'P2034'])
+export function isTransientDbError(error) {
+  if (!error || error instanceof POSAccountingError) return false
+  if (TRANSIENT_DB_CODES.has(error.code) || TRANSIENT_DB_CODES.has(error.errorCode)) return true
+  return /Transaction already closed|expired transaction|Can't reach database server|deadlock|Lock wait timeout|Code: `(1205|1213)`|Server has closed the connection|Inconsistent column data/i
+    .test(String(error.message || ''))
+}
+
+const TX_OPTIONS = { maxWait: 20000, timeout: 60000 }
+const MAX_TX_ATTEMPTS = 3
+
 export async function processCompletedPOSOrder(orderId, { db = prisma } = {}) {
   const parsedId = Number(orderId)
   if (!Number.isInteger(parsedId) || parsedId <= 0) throw new POSAccountingError('A valid POS order id is required')
   try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await postOrderOnce(db, parsedId)
+      } catch (error) {
+        if (!isTransientDbError(error) || attempt >= MAX_TX_ATTEMPTS) throw error
+        console.warn(`[POS accounting] order ${parsedId}: temporary DB error, retry ${attempt}/${MAX_TX_ATTEMPTS - 1}: ${String(error.message).split('\n').filter(Boolean).pop()}`)
+        await new Promise((r) => setTimeout(r, 1000 * attempt))
+      }
+    }
+  } catch (error) {
+    const text = error instanceof Error ? error.message : 'Unknown POS accounting error'
+    await db.order.updateMany({
+      where: { id: parsedId, accountingStatus: { notIn: ['posted', 'reversed', 'skipped'] } },
+      data: { accountingStatus: 'failed', accountingError: text.slice(0, 4000) },
+    }).catch((updateError) => console.error('Unable to save POS accounting failure:', updateError))
+    throw error
+  }
+}
+
+async function postOrderOnce(db, parsedId) {
     return await db.$transaction(async (tx) => {
       await tx.$queryRawUnsafe('SELECT id FROM `order` WHERE id = ? FOR UPDATE', parsedId)
       const order = await tx.order.findUnique({
         where: { id: parsedId },
-        include: { payment: true, customer: true },
+        include: { payment: true, customer: true, orderitem: { select: { unitPrice: true, quantity: true, tax: true } } },
       })
       if (!order) throw new POSAccountingError('POS order not found', 'NOT_FOUND')
       if (order.accountingStatus === 'posted' && order.journalEntryId) {
@@ -292,8 +357,9 @@ export async function processCompletedPOSOrder(orderId, { db = prisma } = {}) {
 
       const routing = await resolveRouting(tx, order, company)
       const orderNumber = order.orderNumber || `POS-${String(order.id).padStart(8, '0')}`
+      const money = resolveOrderMoney(order)
       const plan = buildPOSJournalPlan({
-        order: { ...order, orderNumber },
+        order: { ...order, ...money, orderNumber },
         settlementAccountId: routing.settlementAccountId,
         revenueAccountId: routing.revenueAccountId,
         taxAccountId: routing.taxAccountId,
@@ -318,28 +384,31 @@ export async function processCompletedPOSOrder(orderId, { db = prisma } = {}) {
         },
         include: { journal_items: true },
       })
+      // Store the exact cent amounts the journal used, so reports (order rows)
+      // and accounting (journal) always show the same numbers.
       await tx.order.update({
         where: { id: order.id },
         data: {
           orderNumber,
           companyId: company.id,
           currencyId,
+          subTotal: plan.grossSales,
+          discountAmount: plan.discount,
+          taxAmount: plan.tax,
+          total: plan.finalTotal,
           accountingStatus: 'posted',
           journalEntryId: entry.id,
           accountedAt: postedAt,
           accountingError: null,
         },
       })
-      return { status: 'posted', journalEntryId: entry.id, entryNumber: entry.entry_number, paymentKind: routing.paymentKind, plan }
-    }, { maxWait: 10000, timeout: 30000 })
-  } catch (error) {
-    const text = error instanceof Error ? error.message : 'Unknown POS accounting error'
-    await db.order.updateMany({
-      where: { id: parsedId, accountingStatus: { notIn: ['posted', 'reversed', 'skipped'] } },
-      data: { accountingStatus: 'failed', accountingError: text.slice(0, 4000) },
-    }).catch((updateError) => console.error('Unable to save POS accounting failure:', updateError))
-    throw error
-  }
+      // The payment carries the same raw total: keep it equal to the posted amount
+      // (only when it differs by rounding – a real mismatch is left for review).
+      if (order.payment && Math.abs(Number(order.payment.amount) - plan.finalTotal) < 0.01 && Number(order.payment.amount) !== plan.finalTotal) {
+        await tx.payment.update({ where: { id: order.payment.id }, data: { amount: plan.finalTotal } })
+      }
+      return { status: 'posted', journalEntryId: entry.id, entryNumber: entry.entry_number, paymentKind: routing.paymentKind, plan, repaired: money.repaired }
+    }, TX_OPTIONS)
 }
 
 export async function retryFailedPOSAccounting(orderId, options) {
@@ -412,5 +481,47 @@ export async function reversePOSOrderAccounting(orderId, { db = prisma, reason =
     })
     await tx.order.update({ where: { id: order.id }, data: { accountingStatus: 'reversed', accountingError: null } })
     return { status: 'reversed', journalEntryId: reversal.id, entryNumber: reversal.entry_number }
-  }, { maxWait: 10000, timeout: 30000 })
+  }, TX_OPTIONS)
+}
+
+let sweepRunning = false
+/**
+ * Background safety net: posts every sale (served + paid) that is not in
+ * accounting yet – orders whose posting failed on a network blip, or that were
+ * never posted at all. Runs at startup and every few minutes from server.js.
+ */
+export async function postPendingPOSSales({ limit = 100 } = {}) {
+  if (sweepRunning) return { skipped: true }
+  sweepRunning = true
+  const result = { attempted: 0, posted: 0, failed: 0 }
+  try {
+    const orders = await prisma.order.findMany({
+      where: {
+        status: { in: ['served', 'completed'] },
+        payment: { is: { status: 'paid' } },
+        OR: [
+          { accountingStatus: { in: ['pending', 'failed'] } },
+          { accountingStatus: 'posted', journalEntryId: null },
+        ],
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: limit,
+    })
+    result.attempted = orders.length
+    for (const { id } of orders) {
+      try {
+        const outcome = await processCompletedPOSOrder(id)
+        if (['posted', 'already_posted', 'zero_total'].includes(outcome.status)) result.posted += 1
+      } catch {
+        result.failed += 1
+      }
+    }
+    if (result.attempted) {
+      console.log(`[POS accounting] auto-post: ${result.posted} posted, ${result.failed} still failing (of ${result.attempted})`)
+    }
+    return result
+  } finally {
+    sweepRunning = false
+  }
 }

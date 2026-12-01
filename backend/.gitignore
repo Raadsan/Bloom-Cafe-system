@@ -26,3 +26,6 @@ prisma/migrations/*
 !prisma/migrations/202608050005_vendor_bill_paid_amount/migration.sql
 !prisma/migrations/202608050006_payment_method_journals/
 !prisma/migrations/202608050006_payment_method_journals/migration.sql
+
+# local data backups written by scripts/repair-accounting.mjs
+scripts/backups/

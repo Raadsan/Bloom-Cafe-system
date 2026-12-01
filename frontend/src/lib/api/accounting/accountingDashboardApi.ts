@@ -1,5 +1,5 @@
 import { companyApi } from "./configuration/companyApi";
-import { accountingReportApi } from "./accountingReportApi";
+import api from "../axios";
 
 export interface AccountingDashboardData {
   totalRevenue: number;
@@ -10,6 +10,21 @@ export interface AccountingDashboardData {
   chartData: AccountingChartPoint[];
   expenseBreakdown: AccountingExpensePoint[];
   recentTransactions: AccountingRecentTransaction[];
+  updatedAt: string;
+}
+
+/** Headline numbers for the main dashboard, computed by one server-side aggregate. */
+export interface AccountingHeadline {
+  totalRevenue: number;
+  expenses: number;
+  netProfit: number;
+  cashBalance: number;
+  bankBalance: number;
+  posSales: {
+    accounting: { orders: number; total: number; vat: number };
+    restaurant: { orders: number; total: number; vat: number };
+    difference: number;
+  };
   updatedAt: string;
 }
 
@@ -85,10 +100,6 @@ function emptyDashboard(): AccountingDashboardData {
   };
 }
 
-function titleCase(value: string) {
-  return value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
 }
@@ -113,86 +124,58 @@ function chartLabel(dateValue: unknown) {
 }
 
 export const accountingDashboardApi = {
+  getHeadline: async (): Promise<AccountingHeadline | null> => {
+    const companies = await companyApi.getAll();
+    const company = companies.find((item) => item.is_active !== false) ?? companies[0];
+    if (!company) return null;
+    const res = await api.get('/accounting/reports/dashboard-summary', { params: { company_id: Number(company.id) } });
+    return res.data.data as AccountingHeadline;
+  },
+
+  /** Full accounting dashboard for a period – one server-side aggregate request. */
   getSummary: async (period = 'All Time'): Promise<AccountingDashboardData> => {
     const companies = await companyApi.getAll();
     const company = companies.find((item) => item.is_active !== false) ?? companies[0];
     if (!company) {
       return emptyDashboard();
     }
-
-    const companyId = Number(company.id);
     const range = periodRange(period);
-    const [profitAndLoss, cashFlow, journalReport] = await Promise.all([
-      accountingReportApi.getProfitAndLoss({ companyId, ...range }),
-      accountingReportApi.getCashFlow({ companyId, ...range }),
-      accountingReportApi.getJournalReport({ companyId, ...range }),
-    ]);
-
-    const totalRevenue = Number(profitAndLoss?.income?.total || 0);
-    const expenses = Number(profitAndLoss?.expense?.total || 0);
-    const cashBalance = Number(cashFlow?.closing_balance || 0);
-    const bankBalance = Array.isArray(cashFlow?.accounts)
-      ? cashFlow.accounts.reduce((sum: number, account: { closing_balance?: number | string }) => sum + Number(account.closing_balance || 0), 0)
-      : cashBalance;
-    const entries = array(journalReport).map(record);
-    const chartByDate = new Map<string, AccountingChartPoint>();
-
-    entries.forEach((entry) => {
-      const { key, label } = chartLabel(entry.entry_date || entry.created_at);
-      const sourceType = String(entry.source_type || '');
-      const debit = num(entry.total_debit);
-      const credit = num(entry.total_credit);
-      const point = chartByDate.get(key) || { date: label, revenue: 0, expense: 0, cashIn: 0, cashOut: 0 };
-      if (sourceType.includes('vendor')) point.expense += debit;
-      if (sourceType.includes('customer') || sourceType.includes('pos')) point.revenue += credit;
-      point.cashIn += debit;
-      point.cashOut += credit;
-      chartByDate.set(key, point);
+    const res = await api.get('/accounting/reports/dashboard-summary', {
+      params: { company_id: Number(company.id), start_date: range.startDate, end_date: range.endDate },
     });
-
-    const expenseAccounts = array(record(profitAndLoss?.expense).accounts).map(record);
-    const expenseBreakdown = expenseAccounts
-      .map((account, index) => {
-        const amount = Math.abs(num(account.balance));
-        return {
-          name: String(account.account_name || account.account_code || 'Expense'),
-          value: expenses ? Math.round((amount / Math.abs(expenses)) * 100) : 0,
-          amount,
-          color: COLORS[index % COLORS.length],
-        };
-      })
-      .filter((item) => item.amount > 0)
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 5);
-
-    const recentTransactions = entries
-      .sort((a, b) => new Date(String(b.entry_date || b.created_at || 0)).getTime() - new Date(String(a.entry_date || a.created_at || 0)).getTime())
-      .slice(0, 6)
-      .map((entry) => {
-        const journal = record(entry.journals);
-        const firstLine = record(array(entry.journal_items)[0]);
-        const account = record(firstLine.chart_of_accounts);
-        return {
-          id: num(entry.id),
-          date: String(entry.entry_date || entry.created_at || new Date().toISOString()),
-          type: titleCase(String(entry.source_type || journal.name || 'Journal')),
-          description: String(entry.narration || entry.reference || entry.entry_number || 'Journal entry'),
-          account: String(account.name || journal.name || 'Ledger'),
-          amount: Math.max(num(entry.total_debit), num(entry.total_credit)),
-          status: titleCase(String(entry.state || 'posted')),
-        };
-      });
-
+    const d = record(res.data?.data);
+    const chartData = array(d.chartData).map(record).map((point) => ({
+      date: chartLabel(point.date).label,
+      revenue: num(point.revenue),
+      expense: num(point.expense),
+      cashIn: num(point.cashIn),
+      cashOut: num(point.cashOut),
+    }));
+    const expenseBreakdown = array(d.expenseBreakdown).map(record).map((item, index) => ({
+      name: String(item.name || 'Expense'),
+      value: num(item.value),
+      amount: num(item.amount),
+      color: COLORS[index % COLORS.length],
+    }));
+    const recentTransactions = array(d.recentTransactions).map(record).map((tx) => ({
+      id: num(tx.id),
+      date: String(tx.date || new Date().toISOString()),
+      type: String(tx.type || 'Journal'),
+      description: String(tx.description || 'Journal entry'),
+      account: String(tx.account || 'Ledger'),
+      amount: num(tx.amount),
+      status: String(tx.status || 'Posted'),
+    }));
     return {
-      totalRevenue,
-      expenses,
-      netProfit: Number(profitAndLoss?.net_income ?? totalRevenue - expenses),
-      cashBalance,
-      bankBalance,
-      chartData: [...chartByDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, point]) => point),
+      totalRevenue: num(d.totalRevenue),
+      expenses: num(d.expenses),
+      netProfit: num(d.netProfit),
+      cashBalance: num(d.cashBalance),
+      bankBalance: num(d.bankBalance),
+      chartData,
       expenseBreakdown,
       recentTransactions,
-      updatedAt: new Date().toISOString(),
+      updatedAt: String(d.updatedAt || new Date().toISOString()),
     };
   },
 };

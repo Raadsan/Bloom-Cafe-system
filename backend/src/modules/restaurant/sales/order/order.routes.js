@@ -38,6 +38,7 @@ import {
 } from './order.controller.js'
 import { protect, checkPermission } from '../../../../middlewares/authMiddleware.js'
 import prisma from '../../../../config/db.js'
+import { getIncomingTableOrders } from '../cart/tableOrder.controller.js'
 
 const router = express.Router()
 
@@ -71,6 +72,8 @@ router.post('/pos-checkout', protect, createPosCheckout)
 // Get all orders (Accessible to any logged-in user for POS retrieval)
 router.get('/all', protect, getAllOrders)
 router.get('/counts', protect, getOrderQueueCounts)
+// QR table orders not served yet (POS incoming bell)
+router.get('/table-qr/incoming', protect, getIncomingTableOrders)
 
 // Get orders by table
 router.get('/table/:tableId', protect, checkPermission('/orders', 'canView'), getOrdersByTable)

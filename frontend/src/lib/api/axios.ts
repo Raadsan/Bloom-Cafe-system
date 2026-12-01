@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { isPublicCustomerPath } from '../public-routes';
 
 const TECHNICAL_ERROR_PATTERN = /prisma\.|invocation|unknown argument|argument `?.+`? is missing|validation error|stack trace|\n\s*at\s+/i;
 
@@ -48,7 +49,8 @@ api.interceptors.response.use(
       };
     }
 
-    if (error.response?.status === 401 && typeof window !== 'undefined') {
+    // Customer QR menu / ticket pages have no staff session: never refresh or redirect to login.
+    if (error.response?.status === 401 && typeof window !== 'undefined' && !isPublicCustomerPath(window.location.pathname)) {
       const original = error.config as typeof error.config & { _retried?: boolean };
       const isRefresh = original?.url?.includes('/auth/refresh');
       const isLoginRequest = original?.url?.includes('/auth/login') || original?.url?.includes('/auth/pos-login');

@@ -7,11 +7,17 @@
  *        # also marks old orders that were PAID but left "pending/preparing/ready"
  *        # (before that date) as served, so they count as sales and get posted.
  *
+ * Steps: [1] journal periods, [2] paid-not-served (opt-in), [3] post pending/failed
+ * sales, [4] make every posted order's amounts equal its journal entry (backup first).
+ *
  * Rule used everywhere: sale = served/completed + payment paid (src/utils/salesRules.js).
  */
 import prisma from '../src/config/db.js'
 import { processCompletedPOSOrder } from '../src/modules/accounting/services/posOrderAccounting.service.js'
-import { SALE_ORDER_STATUSES, saleOrderWhere } from '../src/utils/salesRules.js'
+import { SALE_ORDER_STATUSES, saleOrderWhere, roundMoney, toCents } from '../src/utils/salesRules.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const args = process.argv.slice(2)
 const APPLY = args.includes('--apply')
@@ -42,7 +48,7 @@ async function fixJournalPeriods() {
   }
   if (APPLY && fixable.length) {
     for (const r of fixable) {
-      await prisma.journal_entries.update({ where: { id: r.id }, data: { fiscal_period_id: Number(r.correct_period_id) } })
+      await prisma.journal_entries.update({ where: { id: Number(r.id) }, data: { fiscal_period_id: Number(r.correct_period_id) } })
     }
     log(`    ✓ moved ${fixable.length} entries to the period that matches their date`)
   }
@@ -66,8 +72,105 @@ async function servePaidPendingOrders() {
   }
 }
 
+/**
+ * Older orders were saved with sub-cent amounts (4.725) and their journal was
+ * posted with rounded cents, so "sum of orders" (reports) and "sum of journals"
+ * (accounting) drifted apart. A posted journal is the book of record, so the
+ * order row (and its payment) is set to exactly what the journal booked.
+ * The old values are written to scripts/backups/ first, so this can be undone.
+ */
+async function alignPostedOrdersWithJournals() {
+  const rows = await prisma.$queryRaw`
+    SELECT o.id, o.subTotal, o.discountAmount, o.taxAmount, o.total,
+           p.id AS paymentId, p.amount AS paymentAmount,
+           je.dr, je.taxCr
+    FROM \`order\` o
+    LEFT JOIN payment p ON p.orderId = o.id
+    JOIN (SELECT e.id, SUM(i.debit) AS dr, SUM(CASE WHEN i.sequence = 30 THEN i.credit ELSE 0 END) AS taxCr
+          FROM journal_entries e JOIN journal_items i ON i.entry_id = e.id
+          WHERE e.source_type = 'pos_order' AND e.state = 'posted'
+          GROUP BY e.id) je ON je.id = o.journalEntryId`
+  const changes = []
+  for (const r of rows) {
+    const total = roundMoney(r.dr)
+    const tax = roundMoney(r.taxCr)
+    const discount = roundMoney(r.discountAmount)
+    const subTotal = roundMoney(total - tax + discount)
+    const same = (a, b) => toCents(a) === toCents(b) && Number(a) === Number(b)
+    const payFix = r.paymentId != null && Math.abs(Number(r.paymentAmount) - total) < 0.02 && Number(r.paymentAmount) !== total
+    if (same(r.total, total) && same(r.taxAmount, tax) && same(r.subTotal, subTotal) && same(r.discountAmount, discount) && !payFix) continue
+    changes.push({ id: Number(r.id), paymentId: r.paymentId == null ? null : Number(r.paymentId), payFix,
+      old: { subTotal: r.subTotal, discountAmount: r.discountAmount, taxAmount: r.taxAmount, total: r.total, paymentAmount: r.paymentAmount },
+      new: { subTotal, discountAmount: discount, taxAmount: tax, total } })
+  }
+  const drift = changes.reduce((s, c) => s + (c.new.total - Number(c.old.total)), 0)
+  log(`\n[4] Posted orders whose amounts differ from their journal entry: ${changes.length} (report total changes by $${money(drift)})`)
+  if (!APPLY || !changes.length) return
+
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'backups')
+  fs.mkdirSync(dir, { recursive: true })
+  const file = path.join(dir, `order-money-before-align-${new Date().toISOString().replace(/[:.]/g, '-')}.json`)
+  fs.writeFileSync(file, JSON.stringify(changes.map(({ id, paymentId, old }) => ({ id, paymentId, ...old })), null, 1))
+  log(`    backup of old values: ${file}`)
+
+  // One UPDATE … CASE statement per batch: one round trip to the remote DB
+  // instead of hundreds. All values are numbers computed above.
+  const caseOf = (rows, idOf, valueOf) =>
+    `CASE id ${rows.map((c) => `WHEN ${Number(idOf(c))} THEN ${Number(valueOf(c))}`).join(' ')} END`
+  const withRetry = async (fn) => {
+    for (let attempt = 1; ; attempt++) {
+      try { return await fn() } catch (e) {
+        if (attempt >= 4) throw e
+        log(`    … connection problem, retry ${attempt}/3: ${String(e.message).split('\n').filter(Boolean).pop()}`)
+        await new Promise((r) => setTimeout(r, 2000 * attempt))
+      }
+    }
+  }
+  // Rows locked by another connection (e.g. a stuck transaction) are SKIPPED,
+  // not waited on – run the script again later to finish them.
+  let done = 0
+  let skipped = 0
+  for (let i = 0; i < changes.length; i += 200) {
+    const batch = changes.slice(i, i + 200)
+    const r = await withRetry(() => prisma.$transaction(async (tx) => {
+      const ids = (rows) => new Set(rows.map((r) => Number(r.id)))
+      const freeOrders = ids(await tx.$queryRawUnsafe(
+        `SELECT id FROM \`order\` WHERE id IN (${batch.map((c) => c.id).join(',')}) FOR UPDATE SKIP LOCKED`))
+      const payIds = batch.filter((c) => c.payFix).map((c) => c.paymentId)
+      const freePays = payIds.length ? ids(await tx.$queryRawUnsafe(
+        `SELECT id FROM payment WHERE id IN (${payIds.join(',')}) FOR UPDATE SKIP LOCKED`)) : new Set()
+      const chunk = batch.filter((c) => freeOrders.has(c.id) && (!c.payFix || freePays.has(c.paymentId)))
+      if (!chunk.length) return { done: 0, skipped: batch.length }
+      await tx.$executeRawUnsafe(
+        `UPDATE \`order\` SET
+           subTotal = ${caseOf(chunk, (c) => c.id, (c) => c.new.subTotal)},
+           discountAmount = ${caseOf(chunk, (c) => c.id, (c) => c.new.discountAmount)},
+           taxAmount = ${caseOf(chunk, (c) => c.id, (c) => c.new.taxAmount)},
+           total = ${caseOf(chunk, (c) => c.id, (c) => c.new.total)}
+         WHERE id IN (${chunk.map((c) => c.id).join(',')})`)
+      const pays = chunk.filter((c) => c.payFix)
+      if (pays.length) {
+        await tx.$executeRawUnsafe(
+          `UPDATE payment SET amount = ${caseOf(pays, (c) => c.paymentId, (c) => c.new.total)}
+           WHERE id IN (${pays.map((c) => c.paymentId).join(',')})`)
+      }
+      return { done: chunk.length, skipped: batch.length - chunk.length }
+    }, { maxWait: 20000, timeout: 60000 }))
+    done += r.done
+    skipped += r.skipped
+  }
+  log(`    ✓ aligned ${done} orders with their journal entries`)
+  if (skipped) log(`    ! skipped ${skipped} orders locked by another connection – run again later to finish them`)
+}
+
 async function postPendingSales() {
-  const where = saleOrderWhere({ accountingStatus: { in: ['pending', 'failed'] } })
+  // pending/failed, plus "posted" rows that never got a journal entry
+  const where = saleOrderWhere({
+    OR: [
+      { accountingStatus: { in: ['pending', 'failed'] } },
+      { accountingStatus: 'posted', journalEntryId: null },
+    ],
+  })
   const orders = await prisma.order.findMany({ where, select: { id: true, total: true, accountingStatus: true }, orderBy: { id: 'asc' } })
   const total = orders.reduce((s, o) => s + Number(o.total || 0), 0)
   log(`\n[3] Sales (served + paid) not in accounting: ${orders.length} orders, $${money(total)}`)
@@ -101,6 +204,7 @@ try {
   await fixJournalPeriods()
   await servePaidPendingOrders()
   await postPendingSales()
+  await alignPostedOrdersWithJournals()
   await summary()
 } catch (error) {
   console.error('Repair failed:', error)

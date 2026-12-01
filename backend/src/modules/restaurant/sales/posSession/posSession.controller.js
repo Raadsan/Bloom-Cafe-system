@@ -1,4 +1,5 @@
 import prisma from '../../../../config/db.js'
+import { isDbUnreachableError } from '../../../../utils/dbErrors.js'
 import {
   getMogadishuDateKey,
   getDefaultEndTime,
@@ -292,6 +293,14 @@ export const getCurrentSession = async (req, res) => {
       data: { ...active, liveStats },
     })
   } catch (error) {
+    if (isDbUnreachableError(error)) {
+      console.warn('[getCurrentSession] database unreachable:', error.code || error.message?.split('\n').filter(Boolean).pop())
+      return res.status(503).json({
+        success: false,
+        message: 'Database is temporarily unreachable. Please try again in a moment.',
+        error: error.code,
+      })
+    }
     console.error('[getCurrentSession error]:', error)
     return res.status(500).json({
       success: false,

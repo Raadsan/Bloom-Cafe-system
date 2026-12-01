@@ -49,7 +49,12 @@ export function PosSessionProvider({ children }: { children: React.ReactNode }) 
         setCurrentSession(null);
       }
     } catch (err: any) {
-      console.error("[PosSessionContext] Error fetching current session:", err);
+      // Keep the last known session on a temporary failure (e.g. DB blip);
+      // the 60s refresh will pick it up again. Warn instead of error so the
+      // dev overlay does not pop for a transient network problem.
+      const status = err?.response?.status;
+      const msg = err?.response?.data?.message || err?.message;
+      console.warn(`[PosSessionContext] Could not fetch current session${status ? ` (${status})` : ""}: ${msg}`);
     } finally {
       if (!isSilent) setLoading(false);
     }

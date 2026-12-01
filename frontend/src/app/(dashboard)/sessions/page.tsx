@@ -603,6 +603,7 @@ export default function SessionsManagementPage() {
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Period Start</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Period End</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Opened By</TableHead>
+                  <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Closed By</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Total Sales</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-left')}>Orders</TableHead>
                   <TableHead className={cn(dashboardTableHeadClass, 'text-right')}>Actions</TableHead>
@@ -612,7 +613,7 @@ export default function SessionsManagementPage() {
                 {loading ? (
                   Array.from({ length: 5 }).map((_, i) => (
                     <TableRow key={i} className="h-14 animate-pulse">
-                      {[...Array(8)].map((_, j) => (
+                      {[...Array(9)].map((_, j) => (
                         <TableCell key={j} className="px-6 py-4">
                           <div className="h-4 bg-zinc-100 rounded w-full" />
                         </TableCell>
@@ -621,7 +622,7 @@ export default function SessionsManagementPage() {
                   ))
                 ) : paginatedSessions.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={8} className="px-6 py-12 text-center text-zinc-500">
+                    <TableCell colSpan={9} className="px-6 py-12 text-center text-zinc-500">
                       <Clock className="size-8 mx-auto mb-2 text-zinc-300" />
                       <p className="font-semibold text-zinc-700">No shift sessions found</p>
                       <p className="text-xs text-zinc-400 mt-0.5">Try adjusting your search or date filter.</p>
@@ -663,6 +664,21 @@ export default function SessionsManagementPage() {
                             <User className="size-3.5 text-zinc-400 shrink-0" />
                             <span className="truncate max-w-[130px]">{s.openedBy?.fullName || 'Staff'}</span>
                           </div>
+                        </TableCell>
+                        {/* Closed By */}
+                        <TableCell className={dashboardTableCellClass}>
+                          {isOpen ? (
+                            <span className="text-zinc-400">—</span>
+                          ) : s.closedBy?.fullName ? (
+                            <div className="text-zinc-700 font-medium flex items-center gap-1.5">
+                              <User className="size-3.5 text-zinc-400 shrink-0" />
+                              <span className="truncate max-w-[130px]">{s.closedBy.fullName}</span>
+                            </div>
+                          ) : (
+                            <span className="inline-flex px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-[10px] font-semibold">
+                              {/auto-closed/i.test(s.notes || '') ? 'Auto-closed' : '—'}
+                            </span>
+                          )}
                         </TableCell>
                         {/* Total Sales */}
                         <TableCell className={cn(dashboardTableCellClass, 'font-bold text-emerald-700')}>

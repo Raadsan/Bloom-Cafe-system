@@ -16,7 +16,22 @@ export const OPEN_ORDER_STATUSES = ['unpaid', 'pending', 'paid', 'preparing', 'r
 export const ALL_ORDER_STATUSES = [...OPEN_ORDER_STATUSES, ...SALE_ORDER_STATUSES, 'cancelled']
 export const PAID_PAYMENT_STATUS = 'paid'
 
-export const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100
+/**
+ * Rounds to cents, half away from zero, ignoring binary float noise.
+ * 4.725 is stored as 4.72499999999999964 – the old `+ EPSILON` trick rounded
+ * it down to 4.72 while 0.225 went up to 0.23, so totals and tax disagreed by a
+ * cent and journal entries failed to reconcile. Trimming to 12 significant
+ * digits first restores the intended decimal value.
+ */
+export const roundMoney = (value) => {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 0
+  const cents = Math.round(Math.abs(Number(n.toPrecision(12))) * 100 + 1e-6)
+  return (Math.sign(n) * cents) / 100 || 0
+}
+
+/** Same rounding, as integer cents. */
+export const toCents = (value) => Math.round(roundMoney(value) * 100)
 
 /** Prisma `where` for orders that are real sales. Pass extra filters (date, session…). */
 export function saleOrderWhere(extra = {}) {

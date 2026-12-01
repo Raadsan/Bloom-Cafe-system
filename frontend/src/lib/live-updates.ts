@@ -62,3 +62,15 @@ export function onDebouncedEvent<T>(
     window.removeEventListener(eventName, listener);
   };
 }
+
+// ── QR table orders (socket `table-order:new` / `table-order:updated`) ──
+export const TABLE_ORDER_NEW = "table_order_new";
+export const TABLE_ORDER_UPDATED = "table_order_updated";
+
+export function dispatchTableOrderNew(detail: unknown) {
+  window.dispatchEvent(new CustomEvent(TABLE_ORDER_NEW, { detail }));
+}
+
+export function dispatchTableOrderUpdated(detail: { id: number; status: string }) {
+  window.dispatchEvent(new CustomEvent(TABLE_ORDER_UPDATED, { detail }));
+}

@@ -73,3 +73,49 @@ export const cartApi = {
     };
   },
 };
+
+// ── QR table menu (PUBLIC, no staff login) ───────────────────────
+
+export interface PublicPaymentMethod {
+  id: number;
+  name: string;
+  code: string;
+  requires_reference?: boolean;
+}
+
+export interface TableOrderPayload {
+  qrCode: string;
+  items: { menuItemId: number; quantity: number; note?: string }[];
+  paymentMethodId: number;
+  notes?: string;
+}
+
+export interface TableOrderResult {
+  orderId: number;
+  total: number;
+  table: { id: number; number: number; name?: string | null };
+  paymentMethod: { id: number; name: string };
+  paymentStatus: string;
+  /** Unguessable token for GET /cart/table-order/:id/receipt. */
+  receiptToken: string;
+}
+
+export const tableMenuApi = {
+  /** Whether ordering is open for this table (a POS shift is open). */
+  getOrderingStatus: async (qrCode: string): Promise<boolean> => {
+    const res = await api.get('/cart/table-order/status', { params: { qr: qrCode } });
+    return Boolean(res.data.data?.open);
+  },
+
+  /** Active customer-facing payment methods configured in accounting. */
+  getPaymentMethods: async (): Promise<PublicPaymentMethod[]> => {
+    const res = await api.get('/cart/payment-methods');
+    return res.data.data ?? [];
+  },
+
+  /** Place a dine-in order for the scanned table with the chosen payment method (no gateway yet). */
+  placeOrder: async (payload: TableOrderPayload): Promise<TableOrderResult> => {
+    const res = await api.post('/cart/table-order', payload);
+    return res.data.data;
+  },
+};

@@ -85,6 +85,17 @@ export const protect = async (req, res, next) => {
 
     next()
   } catch (error) {
+    // A database outage is NOT a bad token: answering 401 here made the
+    // frontend log the user out whenever the remote DB blipped.
+    const isTokenError = ['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'].includes(error?.name)
+      || error?.message === 'Invalid token type'
+    if (!isTokenError) {
+      console.warn('[auth] could not verify user (database problem):', String(error?.message || error).split('\n').filter(Boolean).pop())
+      return res.status(503).json({
+        success: false,
+        message: 'Database is temporarily unreachable. Please try again in a moment.',
+      })
+    }
     return res.status(401).json({
       success: false,
       message: 'Not authorized, invalid token'

@@ -4,7 +4,6 @@ export { categoryApi } from './categoryApi';
 export { compositeApi } from './compositeApi';
 export { customerApi } from './customerApi';
 export { discountAdvertisementApi } from './discountAdvertisementApi';
-export { expenseApi } from './expenseApi';
 export { ingredientApi } from './ingredientApi';
 export { menuApi } from './menuApi';
 export { menuItemApi } from './menuItemApi';

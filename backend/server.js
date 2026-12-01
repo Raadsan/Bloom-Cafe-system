@@ -34,6 +34,7 @@ import { ensureCustomerInvoiceDefaults } from './src/modules/accounting/receivab
 import { ensureWalletChartOfAccounts } from './src/modules/accounting/services/walletAccounts.service.js'
 import { backfillBusinessDates, ensureBusinessDayStorage } from './src/utils/businessDay.js'
 import { autoCloseExpiredSessions } from './src/utils/sessionHelper.js'
+import { postPendingPOSSales } from './src/modules/accounting/services/posOrderAccounting.service.js'
 
 
 const skipStartupWarmup =
@@ -101,6 +102,13 @@ server.listen(PORT, () => {
     } catch (err) {
       console.warn('Business day storage ensure warning:', err?.message)
     }
+
+    // Safety net: post any sale that is not in accounting yet (e.g. its posting
+    // failed on a network blip). Runs in every mode, including dev.
+    const runAccountingSweep = () =>
+      postPendingPOSSales().catch((err) => console.warn('[POS accounting] auto-post skipped:', err?.message))
+    setTimeout(runAccountingSweep, 30 * 1000)
+    setInterval(runAccountingSweep, 5 * 60 * 1000)
 
     if (skipStartupWarmup) {
       console.log('✅ Database run successfully')

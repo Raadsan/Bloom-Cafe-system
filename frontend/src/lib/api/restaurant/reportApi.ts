@@ -278,6 +278,40 @@ export function peekDashboardInit(): DashboardInitPayload | null {
   return readLocal<DashboardInitPayload>(INIT_KEY, INIT_TTL_MS);
 }
 
+
+/** One month in the yearly overview of /reports/monthly. */
+export interface MonthlyReportRow {
+  month: number;
+  label: string;
+  orders: number;
+  grossSales: number;
+  vat: number;
+  discount: number;
+  netSales: number;
+  averageOrder: number;
+  cancelledOrders: number;
+  cancelledAmount: number;
+  accountingIncome: number;
+  accountingExpenses: number;
+  netProfit: number;
+}
+
+export interface MonthlyReport {
+  reportType: 'monthly';
+  year: number;
+  month: number;
+  monthLabel: string;
+  months: MonthlyReportRow[];
+  yearTotals: Omit<MonthlyReportRow, 'month' | 'label' | 'cancelledAmount'>;
+  summary: MonthlyReportRow & { growthVsPreviousMonth: number | null };
+  days: { date: string; orders: number; grossSales: number; vat: number }[];
+  paymentMethods: { label: string; orders: number; amount: number; share: number }[];
+  orderTypes: { type: string; orders: number; amount: number; share: number }[];
+  categories: { name: string; quantity: number; amount: number }[];
+  topItems: { id: number; name: string; category: string; quantity: number; amount: number }[];
+  staff: { name: string; orders: number; amount: number }[];
+}
+
 export const reportApi = {
   getDashboardInit: async (forceRefresh = false): Promise<{ success: boolean; data: DashboardInitPayload }> => {
     const now = Date.now();
@@ -392,7 +426,7 @@ export const reportApi = {
     return res.data;
   },
 
-  getDailyReport: async (params?: string | { date?: string; sessionId?: number }): Promise<{ success: boolean; data: DailyReportData }> => {
+  getDailyReport: async (params?: string | { date?: string; sessionId?: number; mine?: boolean }): Promise<{ success: boolean; data: DailyReportData }> => {
     if (typeof params === 'string') {
       const res = await api.get(`/reports/daily?date=${encodeURIComponent(params)}`);
       return res.data;
@@ -400,13 +434,15 @@ export const reportApi = {
     const query = new URLSearchParams();
     if (params?.date) query.set('date', params.date);
     if (params?.sessionId) query.set('sessionId', String(params.sessionId));
+    if (params?.mine) query.set('mine', 'true');
     const res = await api.get(`/reports/daily?${query.toString()}`);
     return res.data;
   },
 
-  getMonthlyReport: async (params?: { month?: string }): Promise<any> => {
+  getMonthlyReport: async (params?: { year?: number; month?: number }): Promise<{ success: boolean; data: MonthlyReport }> => {
     const query = new URLSearchParams();
-    if (params?.month) query.set('month', params.month);
+    if (params?.year) query.set('year', String(params.year));
+    if (params?.month) query.set('month', String(params.month));
     const res = await api.get(`/reports/monthly?${query.toString()}`);
     return res.data;
   },

@@ -5,7 +5,8 @@ import {
   getProfitAndLoss,
   getBalanceSheet,
   getCashFlow,
-  getJournalReport
+  getJournalReport,
+  getDashboardSummary
 } from './accountingReport.controller.js';
 import { protect } from '../../../middlewares/authMiddleware.js';
 
@@ -18,5 +19,6 @@ router.get('/profit-and-loss', getProfitAndLoss);
 router.get('/balance-sheet', getBalanceSheet);
 router.get('/cash-flow', getCashFlow);
 router.get('/journal-report', getJournalReport);
+router.get('/dashboard-summary', getDashboardSummary);
 
 export default router;
