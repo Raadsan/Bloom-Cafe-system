@@ -4,6 +4,7 @@ import {
   getCurrentSession,
   openSession,
   closeSession,
+  reopenSession,
   getAllSessions,
   getSessionById,
 } from './posSession.controller.js'
@@ -15,6 +16,7 @@ router.use(protect)
 router.get('/current', getCurrentSession)
 router.post('/open', openSession)
 router.post('/close', closeSession)
+router.post('/:id/reopen', reopenSession)
 router.get('/', getAllSessions)
 router.get('/:id', getSessionById)
 

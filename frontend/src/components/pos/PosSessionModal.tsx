@@ -10,7 +10,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Clock, Calendar, DollarSign, Store, Loader2, AlignLeft } from "lucide-react";
+import { Clock, Calendar, DollarSign, Store, Loader2, AlignLeft, RotateCcw } from "lucide-react";
+import { formatTime } from "@/lib/tz";
 import { usePosSession } from "@/context/PosSessionContext";
 import { businessDateKey, addBusinessDays, getServerNow } from "@/lib/businessDay";
 import { cn } from "@/lib/utils";
@@ -60,7 +61,20 @@ export default function PosSessionModal({
   onOpenChange,
   canDismiss = false,
 }: PosSessionModalProps) {
-  const { defaults, openSession } = usePosSession();
+  const { defaults, openSession, reopenable, reopenSession } = usePosSession();
+  const [reopening, setReopening] = useState(false);
+
+  const handleReopen = async () => {
+    if (!reopenable || reopening) return;
+    if (!window.confirm(`Ma hubtaa inaad dib u furto Session #${reopenable.id}?`)) return;
+    setReopening(true);
+    try {
+      const ok = await reopenSession(reopenable.id);
+      if (ok) onOpenChange(false);
+    } finally {
+      setReopening(false);
+    }
+  };
 
   const [sessionDate, setSessionDate] = useState(() => defaults?.sessionDate || businessDateKey());
   const [startTime, setStartTime] = useState<string>(() => cafeTimeNow());
@@ -160,6 +174,31 @@ export default function PosSessionModal({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col overflow-y-auto">
           <div className="px-6 py-5 space-y-4">
+
+            {/* Reopen the last shift if it was closed by mistake (until its planned end time) */}
+            {reopenable && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-500/10 dark:border-amber-500/30 px-4 py-3">
+                <div className="text-xs text-amber-900 dark:text-amber-200">
+                  <p className="font-semibold">
+                    Session #{reopenable.id} was closed at {formatTime(reopenable.closedAt)}
+                    {reopenable.closedBy?.fullName ? ` by ${reopenable.closedBy.fullName}` : ""}.
+                  </p>
+                  <p className="mt-0.5 opacity-80">
+                    Closed by mistake? You can reopen it until {formatTime(reopenable.plannedEndTime)}.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleReopen}
+                  disabled={reopening}
+                  className="h-9 rounded-lg border-amber-300 bg-white px-4 text-xs font-semibold gap-1.5"
+                >
+                  {reopening ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+                  Reopen #{reopenable.id}
+                </Button>
+              </div>
+            )}
 
             {/* Session Date */}
             <div className="space-y-1">
