@@ -37,10 +37,21 @@ export interface PosSession {
   };
 }
 
+/** The last closed session, still reopenable because its planned end time has not passed. */
+export interface ReopenableSession {
+  id: number;
+  closedAt: string;
+  plannedEndTime: string;
+  closedBy?: { id: number; fullName: string; username: string } | null;
+  totalSales: number;
+  totalOrders: number;
+}
+
 export interface CurrentSessionResponse {
   success: boolean;
   active: boolean;
   data: PosSession | null;
+  reopenable?: ReopenableSession | null;
   defaults?: {
     sessionDate: string;
     startTime: string;
@@ -78,6 +89,11 @@ export const posSessionApi = {
 
   async closeSession(payload: CloseSessionPayload): Promise<{ success: boolean; data: PosSession; message?: string }> {
     const res = await api.post('/pos-sessions/close', payload);
+    return res.data;
+  },
+
+  async reopenSession(id: number): Promise<{ success: boolean; data: PosSession; message?: string }> {
+    const res = await api.post(`/pos-sessions/${id}/reopen`);
     return res.data;
   },
 

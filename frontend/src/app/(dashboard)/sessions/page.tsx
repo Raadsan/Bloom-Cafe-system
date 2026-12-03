@@ -23,9 +23,11 @@ import {
   Info,
   CalendarDays,
   Receipt,
+  RotateCcw,
 } from 'lucide-react';
 import { posSessionApi, PosSession } from '@/lib/api/restaurant/posSessionApi';
 import { useToast } from '@/components/ui/toast';
+import { dispatchPosSessionChanged } from '@/lib/live-updates';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -85,6 +87,8 @@ export default function SessionsManagementPage() {
   const [selectedSessionForDetails, setSelectedSessionForDetails] = useState<PosSession | null>(null);
   const [sessionDetailsLoading, setSessionDetailsLoading] = useState(false);
   const [detailedSessionData, setDetailedSessionData] = useState<(PosSession & { orders?: any[] }) | null>(null);
+  // Id of the last closed session that can still be reopened (server decides: before its planned end time).
+  const [reopenableId, setReopenableId] = useState<number | null>(null);
 
   // Fetch active session and all sessions history
   const loadData = useCallback(async (isRefresh = false) => {
@@ -105,9 +109,11 @@ export default function SessionsManagementPage() {
       if (currentRes && currentRes.success) {
         setActiveSessionExists(Boolean(currentRes.active));
         setCurrentSession(currentRes.data || null);
+        setReopenableId(currentRes.active ? null : currentRes.reopenable?.id ?? null);
       } else {
         setActiveSessionExists(false);
         setCurrentSession(null);
+        setReopenableId(null);
       }
 
       if (allRes && allRes.success) {
@@ -125,6 +131,28 @@ export default function SessionsManagementPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Reopen a session that was closed by mistake (only the latest one, before its planned end time).
+  const [reopening, setReopening] = useState(false);
+  const canReopen = (s: PosSession | null) =>
+    !!s && s.status === 'CLOSED' && !activeSessionExists && Number(s.id) === reopenableId;
+
+  const handleReopenSession = async (s: PosSession) => {
+    if (!window.confirm(`Ma hubtaa inaad dib u furto Session #${s.id}?`)) return;
+    setReopening(true);
+    try {
+      const res = await posSessionApi.reopenSession(s.id);
+      showToast(res.message || `Session #${s.id} dib ayaa loo furay`, 'success');
+      setSelectedSessionForDetails(null);
+      setDetailedSessionData(null);
+      dispatchPosSessionChanged();
+      await loadData(true);
+    } catch (err: any) {
+      showToast(err?.response?.data?.message || 'Session-ka dib looma furi karo', 'error');
+    } finally {
+      setReopening(false);
+    }
+  };
 
   // View details modal
   const printSessionSummary = () => {
@@ -1052,6 +1080,18 @@ export default function SessionsManagementPage() {
               >
                 Cancel
               </Button>
+              {canReopen(selectedSessionForDetails) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleReopenSession(selectedSessionForDetails)}
+                  disabled={reopening}
+                  className="h-10 rounded-xl border px-5 text-xs font-semibold gap-1.5"
+                >
+                  {reopening ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+                  Reopen
+                </Button>
+              )}
               <Button
                 type="button"
                 onClick={printSessionSummary}

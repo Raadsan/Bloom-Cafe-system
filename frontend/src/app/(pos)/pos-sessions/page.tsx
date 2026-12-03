@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Lock, RefreshCw, Search } from "lucide-react";
+import { Plus, Lock, RefreshCw, Search, RotateCcw, Loader2 } from "lucide-react";
 import { posSessionApi, PosSession } from "@/lib/api/restaurant/posSessionApi";
 import { usePosSession } from "@/context/PosSessionContext";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,10 @@ import {
 import { formatDate, formatDateTime } from "@/lib/tz";
 
 export default function PosSessionsPage() {
-  const { active, currentSession, setOpenSessionModalOpen, setCloseSessionModalOpen } = usePosSession();
+  const {
+    active, currentSession, setOpenSessionModalOpen, setCloseSessionModalOpen,
+    reopenable: reopenableSession, reopenSession,
+  } = usePosSession();
   const [sessions, setSessions] = useState<PosSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
@@ -37,6 +40,21 @@ export default function PosSessionsPage() {
   }, []);
 
   useEffect(() => { load(); }, [load, active, currentSession?.id]);
+
+  // Last closed shift, reopenable until its planned end time (decided by the server).
+  const [reopening, setReopening] = useState(false);
+  const reopenable = active ? null : reopenableSession;
+
+  const handleReopen = async () => {
+    if (!reopenable) return;
+    if (!window.confirm(`Ma hubtaa inaad dib u furto Session #${reopenable.id}?`)) return;
+    setReopening(true);
+    try {
+      if (await reopenSession(reopenable.id)) await load();
+    } finally {
+      setReopening(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -86,9 +104,16 @@ export default function PosSessionsPage() {
               <Lock className="size-4" /> Close Session
             </Button>
           ) : (
+            <>
+            {reopenable && (
+              <Button type="button" variant="outline" onClick={handleReopen} disabled={reopening} className="h-[42px] px-4 rounded-md text-sm">
+                {reopening ? <Loader2 className="size-4 animate-spin" /> : <RotateCcw className="size-4" />} Reopen #{reopenable.id}
+              </Button>
+            )}
             <Button type="button" onClick={() => setOpenSessionModalOpen(true)} className="h-[42px] px-6 bg-primary !text-white hover:bg-primary/90 rounded-md text-sm">
               <Plus className="size-4" /> Add Session
             </Button>
+            </>
           )}
         </div>
 

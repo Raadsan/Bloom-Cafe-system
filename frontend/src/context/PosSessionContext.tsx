@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
-import { posSessionApi, PosSession, OpenSessionPayload, CloseSessionPayload } from "@/lib/api/restaurant/posSessionApi";
+import { posSessionApi, PosSession, OpenSessionPayload, CloseSessionPayload, ReopenableSession } from "@/lib/api/restaurant/posSessionApi";
 import { onDebouncedEvent, ORDERS_CHANGED, POS_SESSION_CHANGED, POS_SOFT_REFRESH, dispatchPosSessionChanged } from "@/lib/live-updates";
 import { useToast } from "@/components/ui/toast";
 
@@ -21,6 +21,9 @@ interface PosSessionContextValue {
   refreshSession: () => Promise<void>;
   openSession: (payload: OpenSessionPayload) => Promise<boolean>;
   closeSession: (payload: CloseSessionPayload) => Promise<boolean>;
+  /** Last closed shift that can still be reopened (before its planned end time). */
+  reopenable: ReopenableSession | null;
+  reopenSession: (id: number) => Promise<boolean>;
 }
 
 const PosSessionContext = createContext<PosSessionContextValue | null>(null);
@@ -30,6 +33,7 @@ export function PosSessionProvider({ children }: { children: React.ReactNode }) 
   const [active, setActive] = useState(false);
   const [defaults, setDefaults] = useState<{ sessionDate: string; startTime: string; endTime: string } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reopenable, setReopenable] = useState<ReopenableSession | null>(null);
   const [openSessionModalOpen, setOpenSessionModalOpen] = useState(false);
   const [closeSessionModalOpen, setCloseSessionModalOpen] = useState(false);
   const { showToast } = useToast();
@@ -41,6 +45,7 @@ export function PosSessionProvider({ children }: { children: React.ReactNode }) 
       if (res && res.success) {
         setActive(Boolean(res.active));
         setCurrentSession(res.data || null);
+        setReopenable(res.active ? null : res.reopenable || null);
         if (res.defaults) {
           setDefaults(res.defaults);
         }
@@ -118,6 +123,26 @@ export function PosSessionProvider({ children }: { children: React.ReactNode }) 
     }
   };
 
+  const reopenSession = async (id: number): Promise<boolean> => {
+    try {
+      const res = await posSessionApi.reopenSession(id);
+      if (res.success) {
+        showToast(res.message || `Session #${id} reopened.`, "success");
+        await fetchCurrentSession(true);
+        dispatchPosSessionChanged();
+        setOpenSessionModalOpen(false);
+        return true;
+      }
+      showToast(res.message || "Could not reopen session", "error");
+      return false;
+    } catch (err: any) {
+      const msg = err.response?.data?.message || err.message || "Failed to reopen session";
+      showToast(msg, "error");
+      await fetchCurrentSession(true);
+      return false;
+    }
+  };
+
   return (
     <PosSessionContext.Provider
       value={{
@@ -132,6 +157,8 @@ export function PosSessionProvider({ children }: { children: React.ReactNode }) 
         refreshSession: () => fetchCurrentSession(false),
         openSession,
         closeSession,
+        reopenable,
+        reopenSession,
       }}
     >
       {children}

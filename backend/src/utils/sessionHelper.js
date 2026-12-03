@@ -67,6 +67,8 @@ export async function autoCloseExpiredSessions(now = new Date()) {
         where: { id: session.id },
         data: {
           status: 'CLOSED',
+          // Auto-close happens at the cutoff (or the configured end if it was later).
+          endTime: sessionEnd >= hardCutoff ? sessionEnd : hardCutoff,
           totalSales: roundMoney(sales._sum.total || 0),
           totalOrders: orderCount,
           notes: (session.notes ? session.notes + '\n' : '') + `[Auto-Closed at 4:00 AM on ${new Date().toISOString()}]`,

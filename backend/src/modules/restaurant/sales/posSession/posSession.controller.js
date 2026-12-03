@@ -61,7 +61,45 @@ async function ensureSessionBalanceColumns() {
       console.warn('[pos_session closingBalances]', err.message)
     }
   }
+  try {
+    // Planned end of the shift, kept when endTime is overwritten with the real close time.
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE `pos_session` ADD COLUMN `plannedEndTime` DATETIME(3) NULL'
+    )
+  } catch (err) {
+    if (!String(err.message || '').includes('Duplicate column')) {
+      console.warn('[pos_session plannedEndTime]', err.message)
+    }
+  }
   sessionBalanceColumnsReady = true
+}
+
+/** Planned end of a shift: the saved plannedEndTime, else 04:00 AM after its business date. */
+async function getPlannedEndTime(session) {
+  await ensureSessionBalanceColumns()
+  const rows = await prisma.$queryRawUnsafe(
+    'SELECT plannedEndTime FROM pos_session WHERE id = ?',
+    Number(session.id)
+  )
+  const saved = rows?.[0]?.plannedEndTime
+  if (saved) return new Date(saved)
+  return getDefaultEndTime(getMogadishuDateKey(session.sessionDate))
+}
+
+/**
+ * The latest session, when it is CLOSED and its planned end time has not passed yet.
+ * Only that session may be reopened. Returns null otherwise.
+ */
+async function findReopenableSession(now = new Date()) {
+  await ensureSessionBalanceColumns()
+  const latest = await prisma.pos_session.findFirst({
+    orderBy: { id: 'desc' },
+    include: { closedBy: { select: { id: true, fullName: true, username: true } } },
+  })
+  if (!latest || latest.status !== 'CLOSED') return null
+  const plannedEndTime = await getPlannedEndTime(latest)
+  if (now >= plannedEndTime) return null
+  return { session: latest, plannedEndTime }
 }
 
 function parseJsonField(value) {
@@ -225,6 +263,8 @@ async function settleOpenSession(session, { userId = null, closingCash, notes, c
     where: { id: session.id },
     data: {
       status: 'CLOSED',
+      // Record the real moment the shift was closed (not the planned 04:00 AM cutoff).
+      endTime: new Date(),
       closedById: userId || undefined,
       closingCash: finalClosingCash,
       totalSales: stats.totalSales,
@@ -241,6 +281,14 @@ async function settleOpenSession(session, { userId = null, closingCash, notes, c
     await saveSessionBalances(updated.id, { closingBalances: countedBalances })
     updated.closingBalances = countedBalances
   }
+
+  // Remember the planned end so the shift can be reopened until then.
+  await ensureSessionBalanceColumns()
+  await prisma.$executeRawUnsafe(
+    'UPDATE `pos_session` SET `plannedEndTime` = ? WHERE `id` = ?',
+    new Date(session.endTime),
+    Number(session.id)
+  )
 
   return {
     updated,
@@ -261,10 +309,21 @@ export const getCurrentSession = async (req, res) => {
     const active = await getActiveSession()
     if (!active) {
       const todayKey = getMogadishuDateKey()
+      const reopen = await findReopenableSession()
       return res.status(200).json({
         success: true,
         active: false,
         data: null,
+        reopenable: reopen
+          ? {
+              id: reopen.session.id,
+              closedAt: reopen.session.endTime,
+              plannedEndTime: reopen.plannedEndTime,
+              closedBy: reopen.session.closedBy || null,
+              totalSales: reopen.session.totalSales,
+              totalOrders: reopen.session.totalOrders,
+            }
+          : null,
         defaults: {
           sessionDate: todayKey,
           startTime: new Date().toISOString(),
@@ -425,6 +484,84 @@ export const closeSession = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to close session',
+      error: error.message,
+    })
+  }
+}
+
+/**
+ * POST /api/pos-sessions/:id/reopen
+ * Reopens a session that was closed by mistake.
+ * Rules: no other session may be open, it must be the latest session,
+ * and the shift's planned end time must not have passed yet.
+ */
+export const reopenSession = async (req, res) => {
+  try {
+    const id = Number(req.params.id)
+    const session = await prisma.pos_session.findUnique({ where: { id } })
+
+    if (!session) {
+      return res.status(404).json({ success: false, message: 'Session-kan lama helin.' })
+    }
+    if (session.status !== 'CLOSED') {
+      return res.status(400).json({ success: false, message: 'Session-kan horay ayuu u furnaa.' })
+    }
+
+    const active = await getActiveSession()
+    if (active) {
+      return res.status(400).json({
+        success: false,
+        message: `Session #${active.id} ayaa hadda furan. Xir marka hore si aad dib ugu furto #${session.id}.`,
+      })
+    }
+
+    const latest = await prisma.pos_session.findFirst({ orderBy: { id: 'desc' }, select: { id: true } })
+    if (latest && latest.id !== session.id) {
+      return res.status(400).json({
+        success: false,
+        message: `Kaliya session-kii ugu dambeeyay (#${latest.id}) ayaa dib loo furi karaa.`,
+      })
+    }
+
+    const now = new Date()
+    const cutoff = await getPlannedEndTime(session)
+    if (now >= cutoff) {
+      return res.status(400).json({
+        success: false,
+        message: 'Waqtiga dhammaadka shift-kan (end time) wuu dhaafay, dib looma furi karo. Fur session cusub.',
+      })
+    }
+
+    const who = req.user?.fullName || req.user?.username || `user #${req.user?.id}`
+    const reopenNote = `[Reopened by ${who} at ${now.toISOString()}]`
+
+    await ensureSessionBalanceColumns()
+    const updated = await prisma.pos_session.update({
+      where: { id },
+      data: {
+        status: 'OPEN',
+        endTime: cutoff,
+        closedById: null,
+        closingCash: null,
+        notes: session.notes ? `${session.notes}\n${reopenNote}` : reopenNote,
+      },
+      include: {
+        openedBy: { select: { id: true, fullName: true, username: true } },
+      },
+    })
+    await prisma.$executeRawUnsafe('UPDATE `pos_session` SET `closingBalances` = NULL WHERE `id` = ?', id)
+    await attachSessionBalances(updated)
+
+    return res.status(200).json({
+      success: true,
+      message: 'Session-ka dib ayaa loo furay',
+      data: updated,
+    })
+  } catch (error) {
+    console.error('[reopenSession error]:', error)
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to reopen session',
       error: error.message,
     })
   }

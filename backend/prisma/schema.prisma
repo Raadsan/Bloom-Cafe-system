@@ -289,6 +289,8 @@ model pos_session {
   sessionDate  DateTime  @db.Date
   startTime    DateTime  @default(now())
   endTime      DateTime
+  /// Planned end of the shift; endTime becomes the real close time when the shift is closed.
+  plannedEndTime DateTime? @db.DateTime(3)
   status       String    @default("OPEN")
   openedById   Int
   closedById   Int?
