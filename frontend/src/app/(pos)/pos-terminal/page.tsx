@@ -58,6 +58,7 @@ import PosMenuItemImage from "@/components/pos/PosMenuItemImage";
 import PosProductCard from "@/components/pos/PosProductCard";
 import { usePosSearch } from "@/context/PosSearchContext";
 import { STATIC_APP_LOGO } from "@/lib/branding";
+import { roundMoney, formatMoney } from "@/lib/money";
 import {
   Dialog,
   DialogContent,
@@ -796,14 +797,18 @@ export default function PosTerminalPage() {
 
   const lineNet = (item: CartLine) =>
     Math.max(0, item.price * item.quantity - item.lineDiscount);
-  const subtotal = cart.reduce((sum, item) => sum + lineNet(item), 0);
-  const taxAmount = cart.reduce(
+  // Same rounding as the server (computeOrderTotals): subtotal, tax and discount
+  // are each rounded to cents once, then the total. 4.725 → 4.73, never 4.72.
+  const subtotal = roundMoney(cart.reduce((sum, item) => sum + lineNet(item), 0));
+  const taxAmount = roundMoney(cart.reduce(
     (sum, item) => sum + lineNet(item) * (Math.max(0, item.tax) / 100),
     0
+  ));
+  const discountAmount = Math.min(
+    subtotal,
+    roundMoney(discountType === "percentage" ? (subtotal * discount) / 100 : discount)
   );
-  const discountAmount =
-    discountType === "percentage" ? (subtotal * discount) / 100 : discount;
-  const total = Math.max(0, subtotal + taxAmount - discountAmount);
+  const total = Math.max(0, roundMoney(subtotal + taxAmount - discountAmount));
 
   const openProduct = (product: MenuItem) => {
     if (!sessionActive) {
@@ -849,7 +854,7 @@ export default function PosTerminalPage() {
     ? selectionUnitPrice(picker.product, { size: picker.size, addonNames: picker.addons })
     : 0;
   const pickerTaxRate = picker?.product.tax || 0;
-  const pickerTotal = pickerUnit * (picker?.quantity || 1) * (1 + pickerTaxRate / 100);
+  const pickerTotal = roundMoney(pickerUnit * (picker?.quantity || 1) * (1 + pickerTaxRate / 100));
 
   const formatCartOptions = (item: CartLine) =>
     [item.variant, ...(item.addons || [])].filter(Boolean).join(" · ");
@@ -1494,8 +1499,8 @@ export default function PosTerminalPage() {
                 const hasDiscount = menuItemHasDiscount(pricedItem);
                 const effectivePrice = getMenuItemEffectivePrice(pricedItem);
                 const taxRate = product.tax || 0;
-                const priceWithVat = effectivePrice * (1 + taxRate / 100);
-                const originalPriceWithVat = hasDiscount ? pricedBase * (1 + taxRate / 100) : undefined;
+                const priceWithVat = roundMoney(effectivePrice * (1 + taxRate / 100));
+                const originalPriceWithVat = hasDiscount ? roundMoney(pricedBase * (1 + taxRate / 100)) : undefined;
                 const discountPct = getMenuItemDiscountPercent(pricedItem);
                 const comboLabel = product.isComposite && product.components?.length
                   ? product.components.map(c => `${c.quantity}× ${c.name}`).join(" + ")
@@ -1552,11 +1557,11 @@ export default function PosTerminalPage() {
                   </div>
                   <div className="text-right shrink-0">
                     <span className={cn("text-sm font-bold block", priceAmountClass)}>
-                      ${(unit * (1 + taxRate / 100)).toFixed(2)}
+                      ${formatMoney(unit * (1 + taxRate / 100))}
                     </span>
                     {menuItemHasDiscount({ ...product, price: pricedBase }) && (
                       <span className="text-[10px] text-zinc-400 line-through">
-                        ${(pricedBase * (1 + taxRate / 100)).toFixed(2)}
+                        ${formatMoney(pricedBase * (1 + taxRate / 100))}
                       </span>
                     )}
                     {taxRate > 0 && (
@@ -1691,7 +1696,7 @@ export default function PosTerminalPage() {
                 .join(" · ");
               const itemNet = lineNet(item);
               const itemVat = itemNet * (Math.max(0, item.tax) / 100);
-              const itemTotal = itemNet + itemVat;
+              const itemTotal = roundMoney(itemNet + itemVat);
 
               return (
                 <div
@@ -2007,7 +2012,7 @@ export default function PosTerminalPage() {
                             >
                               <span className="text-sm font-semibold text-zinc-800">{row.name}</span>
                               <span className={cn("text-sm font-bold shrink-0", active ? "text-primary" : "text-zinc-500")}>
-                                +${(row.price * (1 + (picker.product.tax || 0) / 100)).toFixed(2)}
+                                +${formatMoney(row.price * (1 + (picker.product.tax || 0) / 100))}
                               </span>
                             </button>
                           );
@@ -2028,7 +2033,7 @@ export default function PosTerminalPage() {
                       picker.addons.length > 0 ? picker.addons.join(", ") : "",
                     ].filter(Boolean).join(" + ")}
                     {(picker.size || picker.addons.length > 0) ? " · " : ""}
-                    ${(pickerUnit * (1 + pickerTaxRate / 100)).toFixed(2)} each
+                    ${formatMoney(pickerUnit * (1 + pickerTaxRate / 100))} each
                     {pickerTaxRate > 0 ? " · includes VAT" : ""}
                   </p>
                   <div className="flex items-center gap-3">

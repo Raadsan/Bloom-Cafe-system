@@ -2,7 +2,8 @@ import prisma from '../config/db.js'
 
 /** Cafe clock is East Africa Time (UTC+3), same offset Date#getTimezoneOffset uses. */
 export const BUSINESS_TZ_OFFSET_MINUTES = -180
-export const DAY_CUTOFF_MINUTES = 0
+/** The business day ends at 04:00 AM: orders after midnight belong to the shift that started the day before. */
+export const DAY_CUTOFF_MINUTES = 240
 export const IDLE_CLOSE_MS = 0
 
 export function dateFromKey(key) {
@@ -29,21 +30,23 @@ export function addDays(key, days) {
 }
 
 /**
- * Standard normal date: links directly to the calendar date in EAT (UTC+3)
- * without any cutoffs, shifts, or idle day advances.
+ * Business date of an instant: the EAT (UTC+3) calendar date, but the day only
+ * ends at 04:00 AM, so 00:00–03:59 still belongs to the previous day (the same
+ * rule as POS sessions, which close at 04:00 AM).
  */
 export function businessDateKey(instant = new Date(), offsetMinutes = BUSINESS_TZ_OFFSET_MINUTES) {
-  const local = new Date(instant.getTime() - offsetMinutes * 60 * 1000)
+  const local = new Date(new Date(instant).getTime() - (offsetMinutes + DAY_CUTOFF_MINUTES) * 60 * 1000)
   const year = local.getUTCFullYear()
   const month = local.getUTCMonth()
   const day = local.getUTCDate()
   return formatDateKey(new Date(Date.UTC(year, month, day)))
 }
 
-/** Created-at window for a full calendar day: 00:00:00 through 23:59:59.999 */
+/** Created-at window for business days: startKey 04:00 AM through 03:59:59.999 AM after endKey. */
 export function businessWindow(startKey, endKey, offsetMinutes = BUSINESS_TZ_OFFSET_MINUTES) {
-  const start = zonedInstant(startKey, 0, 0, 0, 0, offsetMinutes)
-  const end = zonedInstant(endKey, 23, 59, 59, 999, offsetMinutes)
+  const cutoffHour = DAY_CUTOFF_MINUTES / 60
+  const start = zonedInstant(startKey, cutoffHour, 0, 0, 0, offsetMinutes)
+  const end = new Date(zonedInstant(addDays(endKey, 1), cutoffHour, 0, 0, 0, offsetMinutes).getTime() - 1)
   return { gte: start, lte: end }
 }
 
@@ -86,7 +89,7 @@ export async function backfillBusinessDates() {
   // fiscal period and make accounting disagree with the shift reports.
   const missing = await prisma.$executeRawUnsafe(`
     UPDATE \`order\`
-    SET businessDate = DATE(DATE_ADD(createdAt, INTERVAL 3 HOUR))
+    SET businessDate = DATE(DATE_SUB(DATE_ADD(createdAt, INTERVAL 3 HOUR), INTERVAL 4 HOUR))
     WHERE businessDate IS NULL
   `)
   if (Number(missing)) {
@@ -104,8 +107,7 @@ export async function ensureIdleClose(now = new Date()) {
 }
 
 /**
- * Resolves the calendar date directly from the order's creation timestamp.
- * No artificial day closes, no cutoff offsets.
+ * Business date of an order created at `instant` (day ends at 04:00 AM).
  */
 export async function resolveBusinessDate(instant = new Date()) {
   const key = businessDateKey(instant)

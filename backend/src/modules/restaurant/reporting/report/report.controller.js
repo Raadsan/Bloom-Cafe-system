@@ -501,7 +501,7 @@ function formatPaymentMethodLabel(method, providerName) {
 async function loadDailyOrders({ sessionId, day, window, userId }) {
   const scope = sessionId
     ? Prisma.sql`o.sessionId = ${sessionId}`
-    : Prisma.sql`(o.businessDate = ${day} OR (o.createdAt >= ${window.gte} AND o.createdAt <= ${window.lte}))`
+    : Prisma.sql`o.businessDate = ${day}`
   const mine = userId ? Prisma.sql`AND o.userId = ${userId}` : Prisma.empty
 
   const [rows, items] = await Promise.all([

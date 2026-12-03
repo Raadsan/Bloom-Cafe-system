@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { formatDate, formatTime, mogadishuDateKey } from "@/lib/tz";
+import { formatDate, formatTime } from "@/lib/tz";
+import { businessDateKey, addBusinessDays } from "@/lib/businessDay";
 import { Eye, Search, Trash2, Clock, Calendar } from "lucide-react";
 import { Order, OrderStatus } from "@/lib/api/restaurant/orderApi";
 import { ReportSession } from "@/lib/api/restaurant/reportApi";
@@ -69,7 +70,8 @@ function parseOrderDate(order: Order): { date: string; time: string; dayKey: str
         year: "numeric",
       }),
       time: formatTime(dt),
-      dayKey: mogadishuDateKey(dt),
+      // Group by business day (ends 04:00 AM), the same day the reports use.
+      dayKey: order.businessDate ? String(order.businessDate).slice(0, 10) : businessDateKey(dt),
     };
   } catch {
     return { date: "—", time: "", dayKey: "" };
@@ -79,8 +81,8 @@ function parseOrderDate(order: Order): { date: string; time: string; dayKey: str
 /** Returns a human-friendly label for a day key relative to Somalia today */
 function dayLabel(dayKey: string): string {
   if (!dayKey) return "Unknown Date";
-  const today = mogadishuDateKey();
-  const yesterday = mogadishuDateKey(new Date(Date.now() - 86_400_000));
+  const today = businessDateKey();
+  const yesterday = addBusinessDays(today, -1);
   if (dayKey === today) return "Today";
   if (dayKey === yesterday) return "Yesterday";
   try {

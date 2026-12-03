@@ -8,6 +8,7 @@ import {
   getActiveSession,
 } from '../../../../utils/sessionHelper.js'
 import { isPaid, isSaleOrder, roundMoney } from '../../../../utils/salesRules.js'
+import { businessDateKey } from '../../../../utils/businessDay.js'
 
 function normalizePaymentMethod(method) {
   if (!method) return 'unpaid'
@@ -308,7 +309,7 @@ export const getCurrentSession = async (req, res) => {
   try {
     const active = await getActiveSession()
     if (!active) {
-      const todayKey = getMogadishuDateKey()
+      const todayKey = businessDateKey()
       const reopen = await findReopenableSession()
       return res.status(200).json({
         success: true,
@@ -396,7 +397,7 @@ export const openSession = async (req, res) => {
       ? cashAmountFromBalances(openingBalances)
       : Number(openingCash) || 0
 
-    const sessionDateKey = inputDate || getMogadishuDateKey()
+    const sessionDateKey = inputDate || businessDateKey()
     const sessionDate = parseDateKeyToDate(sessionDateKey)
     const startTime = inputStartTime ? new Date(inputStartTime) : new Date()
     let endTime = inputEndTime ? new Date(inputEndTime) : getDefaultEndTime(sessionDateKey)

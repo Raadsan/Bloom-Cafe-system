@@ -54,6 +54,8 @@ export interface Order {
   user?: OrderCreator | null;
   source?: string;
   createdAt?: string;
+  /** Business day (YYYY-MM-DD…), ends 04:00 AM; the date reports use. */
+  businessDate?: string | null;
   updatedAt?: string;
   payment?: {
     method?: string;
