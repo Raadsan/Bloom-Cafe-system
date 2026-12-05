@@ -10,6 +10,8 @@
 import { mogadishuDateKey } from "@/lib/tz";
 
 const BUSINESS_TZ_OFFSET_MINUTES = -180;
+/** Business day ends at 04:00 AM. */
+const DAY_CUTOFF_MS = 4 * 60 * 60 * 1000;
 
 // ── Server clock sync ────────────────────────────────────────────
 // We fetch /api/server-time once and cache the offset between
@@ -71,7 +73,9 @@ export function businessDateKey(instant?: Date): string {
     return _serverBusinessDate;
   }
   const now = instant || getServerNow();
-  return mogadishuDateKey(now);
+  // The business day ends at 04:00 AM (same as the server and POS sessions):
+  // 00:00–03:59 still belongs to the previous day.
+  return mogadishuDateKey(new Date(now.getTime() - DAY_CUTOFF_MS));
 }
 
 export function addBusinessDays(key: string, days: number): string {

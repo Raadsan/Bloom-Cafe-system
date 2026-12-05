@@ -9,7 +9,7 @@ import { buildOrderItemsPayload } from '../../../../utils/compositeMenuHelper.js
 import { upsertCustomerByPhone } from '../../../shared/customers/customer.service.js'
 import { processCompletedPOSOrderSafely, reversePOSOrderAccounting } from '../../../accounting/services/posOrderAccounting.service.js'
 import { ALL_ORDER_STATUSES, SALE_ORDER_STATUSES, computeOrderTotals } from '../../../../utils/salesRules.js'
-import { businessWindow, resolveBusinessDate } from '../../../../utils/businessDay.js'
+import { dateFromKey, resolveBusinessDate } from '../../../../utils/businessDay.js'
 import { getActiveSession } from '../../../../utils/sessionHelper.js'
 
 let orderItemNoteColumnReady = false
@@ -689,6 +689,8 @@ const orderUserInclude = {
 }
 
 const orderListInclude = {
+  // How the order was paid — receipts print this (never assume cash).
+  payment: { select: { method: true, providerName: true, status: true, amount: true } },
   table: {
     select: {
       id: true,
@@ -726,6 +728,8 @@ const orderListInclude = {
 }
 
 const orderListLightInclude = {
+  // How the order was paid — receipts print this (never assume cash).
+  payment: { select: { method: true, providerName: true, status: true, amount: true } },
   table: {
     select: {
       id: true,
@@ -815,7 +819,11 @@ export const getAllOrders = async (req, res) => {
     } else if (startDate || endDate) {
       const dateKey = /^\d{4}-\d{2}-\d{2}$/
       if ((!startDate || dateKey.test(startDate)) && (!endDate || dateKey.test(endDate))) {
-        where.createdAt = businessWindow(startDate || endDate, endDate || startDate)
+        // Same rule as the reports: filter on the order's business day (ends 04:00 AM).
+        where.businessDate = {
+          gte: dateFromKey(startDate || endDate),
+          lte: dateFromKey(endDate || startDate),
+        }
       } else {
         const createdAt = {}
         if (startDate) {

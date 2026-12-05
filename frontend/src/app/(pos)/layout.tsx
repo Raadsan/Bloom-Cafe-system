@@ -51,6 +51,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { resolveBrandingImageUrl, STATIC_APP_LOGO } from "@/lib/branding";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { formatPaymentMethod } from "@/lib/format-payment-method";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,12 +73,18 @@ const NAV_ITEMS = [
   { href: "/my-sales", label: "Sales", icon: CircleDollarSign },
 ];
 
+/** The method the customer actually paid with, as the cashier chose it. */
+function receiptPaymentLabel(payment: Order["payment"]): string {
+  if (!payment || payment.status !== "paid") return "Unpaid";
+  return formatPaymentMethod(payment.method, payment.providerName);
+}
+
 function orderToReceiptSnapshot(o: Order): ReceiptSnapshot {
   return {
     orderId: o.id,
     customerName: o.customerName || "Guest",
     customerPhone: o.customerPhone || undefined,
-    paymentMethod: "Cash",
+    paymentMethod: receiptPaymentLabel(o.payment),
     orderTypeLabel: o.orderType
       ? o.orderType.charAt(0).toUpperCase() + o.orderType.slice(1)
       : "Takeaway",
@@ -331,56 +338,54 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
     <PermissionProvider>
       <div className="flex flex-col h-screen bg-[#eef1f7] dark:bg-[#121212] font-sans overflow-hidden">
         {/* ── TOP HEADER ── */}
-        <header className="relative h-16 shrink-0 bg-white text-zinc-800 flex items-center px-4 gap-3 border-b border-zinc-200/80 shadow-sm z-50">
+        <header className="relative h-16 shrink-0 bg-white text-zinc-800 flex items-center px-2 sm:px-4 gap-2 xl:gap-3 border-b border-zinc-200/80 shadow-sm z-50">
           <Link href="/pos-terminal" className="flex items-center gap-2.5 shrink-0 hover:opacity-90 transition-opacity">
             <img src={brandLogo} alt={brandName} className="h-8 w-8 object-contain" />
-            <span className="font-bold text-base text-zinc-800 hidden sm:block">{brandName}</span>
+            <span className="font-bold text-base text-zinc-800 hidden 2xl:block whitespace-nowrap">{brandName}</span>
           </Link>
 
-          <div className="flex items-center gap-2 ml-1">
-            <span className="text-zinc-500 text-sm tabular-nums">{clock}</span>
+          <div className="hidden sm:flex items-center gap-2 ml-1 shrink-0">
+            <span className="text-zinc-500 text-sm tabular-nums whitespace-nowrap">{clock}</span>
           </div>
 
           {/* Session Status & Shift Control */}
-          <div className="hidden lg:flex items-center gap-2 ml-2 pl-2 border-l border-zinc-200">
+          <div className="hidden md:flex items-center gap-2 ml-1 pl-2 border-l border-zinc-200 shrink-0">
             {sessionActive && currentSession ? (
               <div className="flex items-center gap-1.5">
                 <span className={cn(
-                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-2xs transition-all",
+                  "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-2xs transition-all whitespace-nowrap",
                   isShiftOverdue
                     ? "bg-amber-50 text-amber-900 border-amber-300"
                     : "bg-emerald-50 text-emerald-800 border-emerald-200"
                 )}>
                   <span className={cn("size-2 rounded-full animate-pulse", isShiftOverdue ? "bg-amber-500" : "bg-emerald-500")} />
                   <span>{sessionDateLabel}</span>
-                  <span className={isShiftOverdue ? "text-amber-700 font-semibold" : "text-emerald-600/80 font-normal"}>
+                  <span className={cn("hidden 2xl:inline", isShiftOverdue ? "text-amber-700 font-semibold" : "text-emerald-600/80 font-normal")}>
                     · {isShiftOverdue ? `Overdue by ${overdueMinutes}m (${formattedEndTime})` : `Closes at ${formattedEndTime}`}
                   </span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setCloseSessionModalOpen(true)}
-                  className="h-7 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200 transition-colors flex items-center gap-1 shadow-2xs cursor-pointer"
+                  className="h-7 px-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold border border-rose-200 transition-colors flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap"
                   title="Close Active Shift Session"
                 >
                   <Lock className="size-3 text-rose-600" />
-                  <span>Close Shift</span>
+                  <span className="hidden xl:inline">Close Shift</span>
                 </button>
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => setOpenSessionModalOpen(true)}
-                className="h-7 px-2.5 rounded-lg bg-primary text-white text-[11px] font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                className="h-7 px-2.5 rounded-lg bg-primary text-white text-[11px] font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 Create Session
               </button>
             )}
           </div>
 
-          <div className="flex-1 min-w-0" />
-
-          <nav className="absolute left-1/2 -translate-x-1/2 flex items-center gap-1">
+          <nav className="flex-1 min-w-0 flex items-center justify-center gap-0.5 xl:gap-1 overflow-x-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
               const isActive = pathname === href || pathname.startsWith(`${href}/`);
               const badge = href === "/pos-terminal" ? cartCount : href === "/kitchen" ? kitchenCount : 0;
@@ -389,14 +394,14 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
                   key={href}
                   href={href}
                   className={cn(
-                    "relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-bold transition-all",
+                    "relative shrink-0 flex items-center gap-1.5 px-2 xl:px-2.5 py-2 rounded-xl text-[11px] font-bold transition-all whitespace-nowrap",
                     isActive
                       ? "bg-primary text-white shadow-md shadow-primary/20"
                       : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
                   )}
                 >
                   <Icon className="size-4 shrink-0" />
-                  <span className="hidden lg:block">{label}</span>
+                  <span className="hidden xl:block">{label}</span>
                   {badge > 0 && (
                     <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center border-2 border-white shadow-sm">
                       {badge > 99 ? "99+" : badge}
@@ -407,15 +412,13 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          <div className="flex-1 min-w-0" />
-
           <PosTableOrders />
           <PosHeaderNotifications />
 
           <button
             type="button"
             onClick={() => { dispatchPosSoftRefresh(); syncCounts(); }}
-            className="size-8 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 flex items-center justify-center transition-colors"
+            className="size-8 shrink-0 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 flex items-center justify-center transition-colors"
             title="Refresh"
           >
             <RotateCw className="size-4" />
@@ -425,7 +428,7 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={openRecentOrders}
-            className="size-8 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 flex items-center justify-center transition-colors"
+            className="size-8 shrink-0 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 flex items-center justify-center transition-colors"
             title="Recent Receipts"
           >
             <Printer className="size-4" />
@@ -437,7 +440,7 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
               if (!document.fullscreenElement) document.documentElement.requestFullscreen();
               else document.exitFullscreen();
             }}
-            className="size-8 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 flex items-center justify-center transition-colors"
+            className="size-8 shrink-0 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 flex items-center justify-center transition-colors"
             title="Fullscreen"
           >
             <Maximize className="size-4" />
@@ -446,7 +449,7 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
           {user && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-2 cursor-pointer outline-none bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 px-2 py-1.5 rounded-xl transition-all">
+                <button className="shrink-0 flex items-center gap-2 cursor-pointer outline-none bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 px-2 py-1.5 rounded-xl transition-all">
                   <div className="w-6 h-6 rounded-md bg-primary text-white flex items-center justify-center text-[11px] font-bold overflow-hidden shrink-0">
                     {user.avatarUrl ? (
                       <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
@@ -454,7 +457,7 @@ function PosLayoutInner({ children }: { children: React.ReactNode }) {
                       user.fullName?.charAt(0) || "U"
                     )}
                   </div>
-                  <div className="hidden md:flex flex-col items-start text-left">
+                  <div className="hidden xl:flex flex-col items-start text-left">
                     <span className="text-[11px] font-bold text-zinc-800 leading-tight">{user.fullName}</span>
                     <span className="text-[9px] text-zinc-400 uppercase">{user.role}</span>
                   </div>

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { receiptSettingsApi, ReceiptSettings } from "@/lib/api/restaurant/receiptSettingsApi";
 import { ReceiptBody, ReceiptSnapshot } from "@/components/receipt/ReceiptBody";
 import { Loader2, AlertCircle } from "lucide-react";
+import { formatPaymentMethod } from "@/lib/format-payment-method";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -48,7 +49,9 @@ export default function OrderTicketPage() {
           orderId: o.id,
           customerName: o.customer?.name || o.customerName || "Guest",
           customerPhone: o.customer?.phone || undefined,
-          paymentMethod: o.paymentMethod || "Cash",
+          paymentMethod: !o.payment || o.payment.status !== "paid"
+            ? "Unpaid"
+            : formatPaymentMethod(o.payment.method, o.payment.providerName),
           orderTypeLabel: o.orderType
             ? o.orderType.charAt(0).toUpperCase() + o.orderType.slice(1)
             : "Takeaway",
