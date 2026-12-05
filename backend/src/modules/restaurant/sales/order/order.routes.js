@@ -88,6 +88,7 @@ router.get('/ticket/:id', async (req, res) => {
       include: {
         customer: true,
         table: true,
+        payment: { select: { method: true, providerName: true, status: true } },
         orderitem: {
           include: {
             menuitem: { select: { id: true, name: true, price: true } }

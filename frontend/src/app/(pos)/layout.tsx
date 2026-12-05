@@ -51,6 +51,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { resolveBrandingImageUrl, STATIC_APP_LOGO } from "@/lib/branding";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { formatPaymentMethod } from "@/lib/format-payment-method";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,12 +73,18 @@ const NAV_ITEMS = [
   { href: "/my-sales", label: "Sales", icon: CircleDollarSign },
 ];
 
+/** The method the customer actually paid with, as the cashier chose it. */
+function receiptPaymentLabel(payment: Order["payment"]): string {
+  if (!payment || payment.status !== "paid") return "Unpaid";
+  return formatPaymentMethod(payment.method, payment.providerName);
+}
+
 function orderToReceiptSnapshot(o: Order): ReceiptSnapshot {
   return {
     orderId: o.id,
     customerName: o.customerName || "Guest",
     customerPhone: o.customerPhone || undefined,
-    paymentMethod: "Cash",
+    paymentMethod: receiptPaymentLabel(o.payment),
     orderTypeLabel: o.orderType
       ? o.orderType.charAt(0).toUpperCase() + o.orderType.slice(1)
       : "Takeaway",

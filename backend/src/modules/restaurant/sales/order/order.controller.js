@@ -689,6 +689,8 @@ const orderUserInclude = {
 }
 
 const orderListInclude = {
+  // How the order was paid — receipts print this (never assume cash).
+  payment: { select: { method: true, providerName: true, status: true, amount: true } },
   table: {
     select: {
       id: true,
@@ -726,6 +728,8 @@ const orderListInclude = {
 }
 
 const orderListLightInclude = {
+  // How the order was paid — receipts print this (never assume cash).
+  payment: { select: { method: true, providerName: true, status: true, amount: true } },
   table: {
     select: {
       id: true,
